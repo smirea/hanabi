@@ -3947,6 +3947,24 @@ body {
 	animation: action-feedback-toast 1.7s ease both;
 }
 
+.room-notice {
+	position: fixed;
+	left: 50%;
+	top: calc(var(--app-block) + 0.5rem);
+	z-index: 40;
+	max-width: min(20rem, calc(100vw - 2rem));
+	padding: 0.5rem 0.66rem;
+	border-radius: 7px;
+	background: rgba(16, 17, 20, 0.92);
+	color: var(--white);
+	font-size: 0.72rem;
+	font-weight: 800;
+	text-align: center;
+	box-shadow: 0 12px 24px rgba(15, 18, 26, 0.24);
+	pointer-events: none;
+	transform: translateX(-50%);
+}
+
 .menu-scrim {
 	all: unset;
 	position: fixed;

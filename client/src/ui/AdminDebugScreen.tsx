@@ -113,7 +113,9 @@ export function AdminDebugScreen() {
 
 	const deleteUser = (user: AdminDebugUser) => {
 		if (
-			!window.confirm(`Delete ${user.name}? Their stored actions and user record will be removed.`)
+			!window.confirm(
+				`Delete ${user.name}? Their user record and every game they played will be removed, for the other players too.`,
+			)
 		)
 			return;
 		void runAction(`user:${user.id}`, () =>

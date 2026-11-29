@@ -1564,43 +1564,63 @@ function GameClient({
 		void downloadReportScreenshot(report.screenshotFilename).catch(() => {});
 	}
 
+	// What the room last said went wrong, such as this player opening it in another tab. It stays until it is no longer so.
+	const roomNotice =
+		!isLocalDebugMode && onlineRoom.error ? (
+			<div className='room-notice' role='alert' data-testid='room-notice'>
+				{onlineRoom.error}
+			</div>
+		) : null;
+
 	if (showLobby) {
 		return (
-			<LobbyScreen
-				roomId={roomId}
-				members={connectionState.members}
-				selfPlayerId={connectionState.selfPlayerId}
-				selfName={playerName}
-				onSelfNameChange={setPlayerName}
-				selfIsTv={isOnlineTvMember}
-				onSelfIsTvChange={toggleOnlineSpectator}
-				phase={connectionState.phase}
-				settings={connectionState.settings}
-				isGameInProgress={connectionState.phase === 'playing' && !isOnlineParticipant}
-				onStart={startOnlineGame}
-				onLeaveRoom={onLeaveRoom ? leaveOnlineRoom : null}
-				isDarkMode={isDarkMode}
-				onToggleDarkMode={onToggleDarkMode}
-				onEnableDebugMode={handleEnableDebugMode}
-				onUpdateSettings={updateOnlineSettings}
-			/>
+			<>
+				{roomNotice}
+				<LobbyScreen
+					roomId={roomId}
+					members={connectionState.members}
+					selfPlayerId={connectionState.selfPlayerId}
+					selfName={playerName}
+					onSelfNameChange={setPlayerName}
+					selfIsTv={isOnlineTvMember}
+					onSelfIsTvChange={toggleOnlineSpectator}
+					phase={connectionState.phase}
+					settings={connectionState.settings}
+					isGameInProgress={connectionState.phase === 'playing' && !isOnlineParticipant}
+					onStart={startOnlineGame}
+					onLeaveRoom={onLeaveRoom ? leaveOnlineRoom : null}
+					isDarkMode={isDarkMode}
+					onToggleDarkMode={onToggleDarkMode}
+					onEnableDebugMode={handleEnableDebugMode}
+					onUpdateSettings={updateOnlineSettings}
+				/>
+			</>
 		);
 	}
 
 	if (showTv && activeGameState) {
 		return (
-			<TvScreen
-				gameState={activeGameState}
-				discardCounts={discardCounts}
-				showNegativeColorHints={showNegativeColorHints}
-				showNegativeNumberHints={showNegativeNumberHints}
-			/>
+			<>
+				{roomNotice}
+				<TvScreen
+					gameState={activeGameState}
+					discardCounts={discardCounts}
+					showNegativeColorHints={showNegativeColorHints}
+					showNegativeNumberHints={showNegativeNumberHints}
+				/>
+			</>
 		);
 	}
 
 	if (!activeGameState || !perspective) {
 		return (
-			<LobbyWaitingForSnapshot roomId={roomId} onLeaveRoom={onLeaveRoom ? leaveOnlineRoom : null} />
+			<>
+				{roomNotice}
+				<LobbyWaitingForSnapshot
+					roomId={roomId}
+					onLeaveRoom={onLeaveRoom ? leaveOnlineRoom : null}
+				/>
+			</>
 		);
 	}
 
@@ -1754,6 +1774,7 @@ function GameClient({
 
 	return (
 		<main className='app' data-testid='app-root' ref={appRef}>
+			{roomNotice}
 			<section className='stats'>
 				<div className='stat hints-stat' data-testid='status-hints'>
 					<div className='token-grid hints-grid' aria-label='Hint tokens'>

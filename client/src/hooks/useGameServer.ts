@@ -188,9 +188,19 @@ export function useServerUser(name: string, enabled = true) {
 	desiredNameRef.current = name;
 	userRef.current = user;
 
+	const [retry, setRetry] = useState(0);
+
+	// Without a user there is no room, so a request that failed is made again a little later.
+	useEffect(() => {
+		if (!enabled || !userError) return;
+		const timer = window.setTimeout(() => setRetry(count => count + 1), 3_000);
+		return () => window.clearTimeout(timer);
+	}, [enabled, userError, retry]);
+
 	const ensureUser = useCallback(async (): Promise<UserRecord | null> => {
 		if (!enabled) return null;
-		if (inFlightRef.current) return inFlightRef.current;
+		// A second caller waits for the request under way, whose failure its first caller reports.
+		if (inFlightRef.current) return inFlightRef.current.catch(() => null);
 
 		inFlightRef.current = (async () => {
 			const payload = await readJson<UserResponse>(
@@ -220,7 +230,7 @@ export function useServerUser(name: string, enabled = true) {
 		}
 	}, [enabled]);
 
-	return { user, userError, ensureUser };
+	return { user, userError, ensureUser, retry };
 }
 
 export function useRoomDirectory(enabled = true) {
@@ -295,7 +305,7 @@ async function reportGame(roomCode: string, state: OnlineRoomState): Promise<voi
  * it and applies everyone's actions, and when that one leaves another carries on from the room it held.
  */
 export function useOnlineRoom(roomCode: string, playerName: string, enabled = true) {
-	const { user, userError, ensureUser } = useServerUser(playerName, enabled);
+	const { user, userError, ensureUser, retry } = useServerUser(playerName, enabled);
 	const [room, setRoom] = useState<RoomViewState | null>(null);
 	const [roomError, setRoomError] = useState<string | null>(null);
 	const sessionRef = useRef<RoomSession<RoomMsg, null, OnlineRoomState> | null>(null);
@@ -305,9 +315,16 @@ export function useOnlineRoom(roomCode: string, playerName: string, enabled = tr
 	// Set once this player leaves, so that the room without them does not sit them back down.
 	const leftRef = useRef(false);
 
+	const sitDownRef = useRef<() => void>(() => {});
+
 	useEffect(() => {
 		if (enabled && !user) void ensureUser();
-	}, [enabled, ensureUser, user]);
+	}, [enabled, ensureUser, user, retry]);
+
+	// A new name is told to the room, which renames this player where they sit.
+	useEffect(() => {
+		sitDownRef.current();
+	}, [playerName]);
 
 	useEffect(() => {
 		if (!enabled || !user) {
@@ -366,6 +383,8 @@ export function useOnlineRoom(roomCode: string, playerName: string, enabled = tr
 			dispatch({ type: 'join', actorId, userId, name: nameRef.current });
 		};
 
+		sitDownRef.current = sitDown;
+
 		const stops = [
 			session.on('state', state => {
 				setRoomError(null);
@@ -403,6 +422,7 @@ export function useOnlineRoom(roomCode: string, playerName: string, enabled = tr
 
 		return () => {
 			for (const stop of stops) stop();
+			sitDownRef.current = () => {};
 			if (sessionRef.current === session) sessionRef.current = null;
 			session.close();
 		};
