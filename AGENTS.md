@@ -8,38 +8,36 @@ See `project_animation.md` for what the various animations are and how they are 
 ## Core Rules
 
 - Use Bun for all tooling: install, dev, build, test, and serve.
-- Keep the backend small: a Bun API server plus SQLite is enough.
+- Keep the backend small: a Cloudflare Worker that introduces players and keeps users and finished games is enough.
 - Treat `rules.md` as the single source of gameplay truth.
 - Build for mobile portrait only.
 - Keep gameplay on one screen: avoid multi-screen UX for gameplay. Overlays/drawers are OK for non-critical info (logs/debug) as long as gameplay-critical decisions stay visible.
 
 ## Networking
 
-- Multiplayer uses the Bun server in `server/src/index.ts`.
-- Game state is derived by replaying the initial room state plus all stored room actions.
-- Use server-sent events for live room updates.
-- There are no hosts or host election. Any room member can update lobby settings.
-- Starting a game requires all seated players to ready up.
-- The client stores the server user id in debug_id-scoped localStorage via `server_user_id`.
-- `shared/onlineGame.ts` owns the room action types, reducer, selectors, and shared constants.
-- `client/src/hooks/useGameServer.ts` owns client API/SSE wiring.
+- A room has no server. Every browser in it holds the whole room, one of them hosts it and applies everyone's actions, and when that one leaves another carries on from the room it held. This is `joinRoom` from `@stefan.inc/game-networking` (`~/code/game-networking`); a networking fix that is not about this game is made there and released, never patched in here.
+- `shared/onlineGame.ts` owns the room action types, reducer, selectors, and shared constants. `nextOnlineRoomState(state, action)` is what the hosting browser applies: it answers with a new room, or the same one when the action changes nothing.
+- `client/src/hooks/useGameServer.ts` owns all client wiring: the room session, sitting down, the directory, and telling the server about a finished game.
+- Players are trusted. Every browser holds every hand; the UI hides a player's own cards.
+- There is no room host in the game's sense. Any room member can update lobby settings, and starting a game requires all seated players to ready up.
+- A browser keeps the room it last held in debug_id-scoped localStorage (`room_state`), with its version, and offers it back when it returns. A room everyone left at once comes back at the newest state anyone held.
+- The server issues user ids (`POST /api/users`); the client stores its id in debug_id-scoped localStorage via `server_user_id`. On the network a user is `u<id>`, and in the game `player:<id>`.
 - TV mode is room-local spectator state in `spectatorIds`, not player presence metadata.
-- The room directory is intentionally simple: show room code plus player names. Do not add extra complexity unless it is clearly needed.
+- The room directory is what each room's host publishes about it: room code plus player names. Do not add extra complexity unless it is clearly needed.
+- Room codes are four letters.
 
-## Database
+## Server
 
-- SQLite stores users, rooms, and room actions.
-- Drizzle table definitions live in `server/src/index.ts`.
-- Use Drizzle for all runtime DB operations: select, insert, update, delete, and returning rows.
-- Do not use raw SQL strings, `sqlite.prepare`, or direct `DELETE FROM`/`SELECT`/`UPDATE`/`INSERT` for app behavior.
-- Raw `sqlite.exec` is only acceptable for bootstrapping schema, indexes, PRAGMAs, or tiny migrations that Drizzle does not handle here.
+- `server/` is a Cloudflare Worker: `/signal` introduces the browsers of a room to one another (the package's `handleSignal` and `SignalHub`), `/api/*` keeps users and finished games in D1 (`server/src/api.ts`), and everything else is the built client.
+- D1 stores users and games. Drizzle table definitions live in `server/src/schema.ts` and the SQL in `server/migrations/`.
+- Use Drizzle for all runtime DB operations: select, insert, update, delete, and returning rows. Do not use raw SQL strings for app behavior.
+- A finished game is reported once, by the browser hosting its room (`POST /api/games`); `shared/history.ts` builds the entry. History and stats read `/api/history`.
 
 ## Current Status
 
-- The frontend lives in `client/`, shared game/reducer code lives in `shared/`, and the Bun API server lives in `server/`.
+- The frontend lives in `client/`, shared game/reducer code lives in `shared/`, and the Worker lives in `server/`.
 - Stable server user ids are persisted in localStorage and converted to Hanabi player ids as `player:${user.id}`.
-- Reconnect works by: user id restored from localStorage + room id from URL `?room=` param -> POST join if needed -> GET/SSE current room state from the server.
-- Room history is built from terminal games found while replaying room actions.
+- Reconnect works by: user id restored from localStorage + room id from URL `?room=` param -> join the room's session, resuming the kept room -> sit down if not seated.
 
 ## UI and State
 
@@ -77,9 +75,10 @@ Key scenarios to verify:
 - Any player can change settings in the lobby
 - The game starts only after every seated player is ready
 - Refreshing a player tab should auto-rejoin the room and restore game state
-- Game actions should update other tabs through SSE
+- Game actions should update other tabs
+- Closing the tab that created the room should leave the others playing
 
 ## Deployment
 
-- Dev server: `bun run dev` (port 3000).
-- Production deployment now needs the Bun API server plus SQLite storage; static-only S3 hosting is no longer enough.
+- Dev: `bun run dev` runs the Worker under `wrangler dev` with a local database (port 3001) and the client (port 3000), which passes `/api` and `/signal` to it.
+- Production is https://hanabi.stf.lol, a Cloudflare Worker with the built client as its assets. CI's `deploy` job deploys it on every push to master, after the checks pass; `bun run deploy` does the same from a Mac with env-manager prod's Cloudflare credentials in the environment (`env-manager run --env prod -- bun run deploy`). `bun run secrets:github` sets the repository secrets CI uses.

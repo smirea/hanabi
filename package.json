@@ -14,11 +14,12 @@
 		"lint:ci": "oxlint -c oxlint.json --type-aware . && oxfmt --check --ignore-path .oxfmtignore .",
 		"typecheck": "bun check && bun check -p server",
 		"test": "bun test",
-		"deploy": "bun run build && cd server && wrangler d1 migrations apply hanabi --remote && wrangler deploy"
+		"deploy": "bun run build && cd server && wrangler d1 migrations apply hanabi --remote && wrangler deploy",
+		"secrets:github": "env-manager sync github prod"
 	},
 	"dependencies": {
 		"@phosphor-icons/react": "^2.1.10",
-		"@stefan.inc/game-networking": "^0.3.0",
+		"@stefan.inc/game-networking": "^0.3.1",
 		"@tanstack/react-router": "^1.159.5",
 		"@vitejs/plugin-react": "^6.0.1",
 		"concurrently": "^9.2.1",

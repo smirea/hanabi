@@ -18,7 +18,7 @@
 		{
 			"binding": "DB",
 			"database_name": "hanabi",
-			"database_id": "00000000-0000-0000-0000-000000000000",
+			"database_id": "539caa6e-7bff-4c40-82f9-3c950c3847ba",
 			"migrations_dir": "migrations",
 		},
 	],

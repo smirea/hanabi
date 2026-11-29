@@ -16,19 +16,19 @@
 - Runtime and tooling: Bun.
 - UI: React + TypeScript.
 - Client runtime: Vite in `client/`.
-- Server runtime: Bun API server in `server/`.
-- Storage: SQLite through Drizzle.
-- Multiplayer transport: HTTP actions plus server-sent events.
+- Server runtime: a Cloudflare Worker in `server/`.
+- Storage: D1 through Drizzle, for users and finished games only.
+- Multiplayer transport: peer to peer over WebRTC (`@stefan.inc/game-networking`).
 
 ## Architecture
 
 - `client/` contains the mobile React app.
-- `server/` contains the Bun API and SSE server.
-- `shared/` contains the game engine and room reducer shared by client and server.
-- Room state is inferred from the initial room state plus the SQLite room action log.
-- There are no hosts. Any room member can update lobby settings.
+- `server/` contains the Worker: signaling for the rooms, the user and history API, and the built client.
+- `shared/` contains the game engine and the room reducer.
+- A room lives in its players' browsers. One hosts it and applies everyone's actions with the shared reducer, the rest mirror it, and another carries on when the host leaves.
+- There are no hosts in the game's sense. Any room member can update lobby settings.
 - Game start requires every seated player to ready up.
-- Reconnect flow: restore server user id from localStorage, rejoin the room from `?room=`, then receive the latest room state through GET/SSE.
+- Reconnect flow: restore the user id from localStorage, rejoin the room from `?room=` holding the room as last kept, then mirror whoever hosts it.
 
 ## Mobile UI Requirements
 
@@ -56,30 +56,15 @@ Each card tracks and renders:
 
 ## Commands
 
-- `bun run dev` for local development (`client` on port 3000, API on port 3001 by default).
+- `bun run dev` for local development (`client` on port 3000, the Worker on port 3001 by default).
 - `bun run build` for production client build output in `client/dist`.
-- `bun run preview` to build and run the Bun server with `SERVE_CLIENT=1` so `/api` and the client share one origin.
+- `bun run preview` to build and run the Worker with the built client on one origin, as deployed.
 - `bun run lint`, `bun run typecheck`, `bun run test`.
 - Pre-commit hook (lefthook, `.lefthook.yml`): oxlint and oxfmt fix the staged files, while `typecheck` and `test` run over the whole project in parallel. It takes about a second.
 
 ## Deployment (Production)
 
-- Runtime target: `https://hanabi.stf.lol`.
-- Host: this Mac. The launchd agent `~/Library/LaunchAgents/lol.stf.hanabi.plist` runs `bun server/src/index.ts` with `SERVE_CLIENT=1 API_PORT=6092`. Logs go to `~/Library/Logs/hanabi.log` and data goes to `.data/hanabi.sqlite`.
-- Ingress: the Cloudflare tunnel `mac-stf-lol` (`~/.cloudflared/config.yml`, launchd agent `lol.stf.cloudflared`) routes `hanabi.stf.lol` to `127.0.0.1:6092`.
-- Manual deploy: `git pull && bun install && bun run build && launchctl kickstart -k gui/$(id -u)/lol.stf.hanabi`.
-- CI: GitHub Actions workflow in `.github/workflows/ci.yml`.
-  - Trigger: pull requests + every push to `master`.
-  - Flow: `lint:ci`, `typecheck`, `test` and `build` run as four parallel jobs with a 5-minute timeout; `build` uploads `client/dist` as the `client-dist` artifact.
-- CD/update hook: GitHub Actions workflow in `.github/workflows/mac-update.yml`.
-  - Trigger: every push to `master` plus manual `workflow_dispatch`.
-  - Flow: call the Mac update endpoint, then fall back to checking `https://hanabi.stf.lol/api/status` if the update request fails after reaching the service.
-- Previous static-only S3/CloudFront deployment is no longer enough because multiplayer requires the Bun API/SSE server and SQLite storage.
-  - Previous AWS static architecture: private S3 bucket `stf.lol` with app assets under `s3://stf.lol/hanabi/`, served through CloudFront distribution `EF8ZR6OCMZQ48` (`d1yq9wamlmytcc.cloudfront.net`).
-  - TLS certificate: ACM certificate in `us-east-1` for `*.stf.lol` (also covering `stf.lol`), attached to CloudFront.
-  - DNS (Namecheap): `hanabi` CNAME -> `d1yq9wamlmytcc.cloudfront.net`.
-  - ACM DNS validation CNAME must remain in place for certificate renewals.
-  - Previous cache strategy: hashed static assets used long-lived immutable cache headers; `index.html` used no-cache headers.
-- Previous GitHub repository secrets for static deployment:
-  - `AWS_ACCESS_KEY_ID`
-  - `AWS_SECRET_ACCESS_KEY`
+- Runtime target: `https://hanabi.stf.lol`, a Cloudflare Worker (`server/wrangler.jsonc`) with a D1 database named `hanabi`.
+- CI: `.github/workflows/ci.yml` runs `lint:ci`, `typecheck`, `test` and `build` as parallel jobs on pull requests and pushes to `master`, and on `master` its `deploy` job then runs `bun run deploy` (build, D1 migrations, `wrangler deploy`) and checks the site answers.
+- The Cloudflare credentials live in env-manager prod and reach CI as repository secrets through `bun run secrets:github`.
+- Until November 2026 the app ran on the Mac mini behind a Cloudflare tunnel, with a Bun server and SQLite. Its users and finished games were imported into D1.

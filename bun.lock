@@ -6,7 +6,7 @@
       "name": "hanabi",
       "dependencies": {
         "@phosphor-icons/react": "^2.1.10",
-        "@stefan.inc/game-networking": "^0.3.0",
+        "@stefan.inc/game-networking": "^0.3.1",
         "@tanstack/react-router": "^1.159.5",
         "@vitejs/plugin-react": "^6.0.1",
         "concurrently": "^9.2.1",
@@ -341,7 +341,7 @@
 
     "@speed-highlight/core": ["@speed-highlight/core@1.2.24", "", {}, "sha512-qeW2e1l78afw8VhRPfPQ1Gjj+KU5XFQ/OFV5ti6eTa9bruO7mJyZtA4vw0ofqmA3tKCkROE9xLk3VZoeRc98nw=="],
 
-    "@stefan.inc/game-networking": ["@stefan.inc/game-networking@0.3.0", "", {}, "sha512-Lkw0mODSzfkoVx7qKVY6avHsyKJ4ZBXcZuG1+wKrGIO7hElpMAB7xSOuQYpDUNIenR407LfBS1cUuN1o8BvaKQ=="],
+    "@stefan.inc/game-networking": ["@stefan.inc/game-networking@0.3.1", "", {}, "sha512-aV/EHd1bDLjTRdu8dl+rDf4lac2uzITyRYIMGnq6Lyxh3VuTEJlH6kD3S1BADkE9dsDQ6N5gLrqsdlgp5+x6+g=="],
 
     "@tanstack/history": ["@tanstack/history@1.154.14", "", {}, "sha512-xyIfof8eHBuub1CkBnbKNKQXeRZC4dClhmzePHVOEel4G7lk/dW+TQ16da7CFdeNLv6u6Owf5VoBQxoo6DFTSA=="],
 
