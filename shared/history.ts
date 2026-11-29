@@ -55,28 +55,53 @@ function playerHistoryStats(game: HanabiState): GameHistoryPlayerStats[] {
 	return [...stats.values()];
 }
 
-/** The history entry of the game a room just finished, or null while its game is still going. */
+const ROOM_CODE = /^[A-Z]{4}$/;
+
+/** The shared game id and history entry of a finished room, or null while its game is still going. */
 export function completedGame(
 	roomCode: string,
 	state: OnlineRoomState,
-	endedAt: string,
-): GameHistoryEntry | null {
+): { id: string; entry: GameHistoryEntry } | null {
 	const game = state.gameState;
-	if (!game || !isTerminalStatus(game.status)) return null;
+	if (!state.gameId || !state.endedAt || !game || !isTerminalStatus(game.status)) return null;
 
 	return {
-		roomCode,
-		score: scoreHanabiState(game),
-		status: game.status,
-		endedAt,
-		players: game.players.map(player => canonicalPlayerName(player.name)),
-		playerStats: playerHistoryStats(game),
-		settings: state.settings,
-		turns: game.turn,
-		livesRemaining:
-			game.status === 'lost' ? 0 : Math.max(0, game.settings.maxFuseTokens - game.fuseTokensUsed),
-		hintsRemaining: game.hintTokens,
-		maxLives: game.settings.maxFuseTokens,
-		maxHints: game.settings.maxHintTokens,
+		id: state.gameId,
+		entry: {
+			roomCode,
+			score: scoreHanabiState(game),
+			status: game.status,
+			endedAt: state.endedAt,
+			players: game.players.map(player => canonicalPlayerName(player.name)),
+			playerStats: playerHistoryStats(game),
+			settings: state.settings,
+			turns: game.turn,
+			livesRemaining:
+				game.status === 'lost' ? 0 : Math.max(0, game.settings.maxFuseTokens - game.fuseTokensUsed),
+			hintsRemaining: game.hintTokens,
+			maxLives: game.settings.maxFuseTokens,
+			maxHints: game.settings.maxHintTokens,
+		},
 	};
+}
+
+export function parseGameHistoryEntry(raw: unknown, id: string): GameHistoryEntry {
+	const entry = raw as Partial<GameHistoryEntry> | null;
+	if (
+		typeof entry !== 'object' ||
+		entry === null ||
+		typeof entry.roomCode !== 'string' ||
+		!ROOM_CODE.test(entry.roomCode) ||
+		!id.startsWith(`${entry.roomCode}:`) ||
+		typeof entry.score !== 'number' ||
+		typeof entry.status !== 'string' ||
+		!isTerminalStatus(entry.status) ||
+		typeof entry.endedAt !== 'string' ||
+		Number.isNaN(Date.parse(entry.endedAt)) ||
+		!Array.isArray(entry.players) ||
+		!Array.isArray(entry.playerStats)
+	) {
+		throw new Error('Invalid game');
+	}
+	return entry as GameHistoryEntry;
 }

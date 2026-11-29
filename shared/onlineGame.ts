@@ -73,11 +73,18 @@ export interface OnlineRoomState {
 	v: number;
 	phase: RoomPhase;
 	settings: LobbySettings;
+	gameId: string | null;
+	endedAt: string | null;
 	gameState: HanabiState | null;
 	members: RoomMember[];
 	spectatorIds: GamePlayerId[];
 	readyPlayerIds: GamePlayerId[];
 	rematchPlayerIds: GamePlayerId[];
+}
+
+export interface OnlineRoomEnv {
+	createGameId?: () => string;
+	now?: () => string;
 }
 
 export type OnlineRoomAction =
@@ -177,9 +184,10 @@ export interface RoomDirectoryInfo {
 export function nextOnlineRoomState(
 	state: OnlineRoomState,
 	action: OnlineRoomAction,
+	env?: OnlineRoomEnv,
 ): OnlineRoomState {
 	const next = structuredClone(state);
-	if (!applyOnlineRoomAction(next, action)) return state;
+	if (!applyOnlineRoomAction(next, action, env)) return state;
 	next.v = state.v + 1;
 	return next;
 }
@@ -195,6 +203,8 @@ export function createInitialOnlineRoomState(): OnlineRoomState {
 		v: 0,
 		phase: 'lobby',
 		settings: cloneLobbySettings(),
+		gameId: null,
+		endedAt: null,
 		gameState: null,
 		members: [],
 		spectatorIds: [],
@@ -390,7 +400,11 @@ function shuffleWithRandom<T>(items: T[], random: () => number): T[] {
 	return shuffled;
 }
 
-function maybeStartGame(state: OnlineRoomState, shuffleSeed?: number): boolean {
+function maybeStartGame(
+	state: OnlineRoomState,
+	shuffleSeed?: number,
+	env?: OnlineRoomEnv,
+): boolean {
 	if (state.phase !== 'lobby') return false;
 
 	const members = buildRoomMembers(state.members, state.spectatorIds, state.readyPlayerIds);
@@ -410,6 +424,8 @@ function maybeStartGame(state: OnlineRoomState, shuffleSeed?: number): boolean {
 		...state.settings,
 	});
 	state.phase = 'playing';
+	state.gameId = env?.createGameId?.() ?? crypto.randomUUID();
+	state.endedAt = null;
 	state.gameState = game.getSnapshot();
 	state.readyPlayerIds = [];
 	state.rematchPlayerIds = [];
@@ -431,13 +447,19 @@ function maybeReturnToLobby(state: OnlineRoomState): boolean {
 	}
 
 	state.phase = 'lobby';
+	state.gameId = null;
+	state.endedAt = null;
 	state.gameState = null;
 	state.readyPlayerIds = [];
 	state.rematchPlayerIds = [];
 	return true;
 }
 
-export function applyOnlineRoomAction(state: OnlineRoomState, action: OnlineRoomAction): boolean {
+export function applyOnlineRoomAction(
+	state: OnlineRoomState,
+	action: OnlineRoomAction,
+	env?: OnlineRoomEnv,
+): boolean {
 	state.settings = normalizeSettings(state.settings);
 	state.spectatorIds = uniquePlayerIds(state.spectatorIds, state.members);
 	state.readyPlayerIds = uniquePlayerIds(state.readyPlayerIds, state.members);
@@ -514,7 +536,7 @@ export function applyOnlineRoomAction(state: OnlineRoomState, action: OnlineRoom
 				? uniquePlayerIds([...state.readyPlayerIds, action.actorId], state.members)
 				: state.readyPlayerIds.filter(id => id !== action.actorId);
 
-			maybeStartGame(state, action.shuffleSeed);
+			maybeStartGame(state, action.shuffleSeed, env);
 			return true;
 		}
 		case 'set-rematch': {
@@ -543,6 +565,7 @@ export function applyOnlineRoomAction(state: OnlineRoomState, action: OnlineRoom
 			)
 				return false;
 
+			const wasOver = isTerminalGame(state);
 			const game = HanabiGame.fromState(structuredClone(state.gameState));
 			try {
 				applyGameAction(game, action.action);
@@ -551,15 +574,21 @@ export function applyOnlineRoomAction(state: OnlineRoomState, action: OnlineRoom
 			}
 
 			state.gameState = game.getSnapshot();
+			if (!wasOver && isTerminalGame(state)) {
+				state.endedAt = env?.now?.() ?? new Date().toISOString();
+			}
 			return true;
 		}
 	}
 }
 
-export function reduceOnlineRoomActions(actions: readonly OnlineRoomAction[]): OnlineRoomState {
+export function reduceOnlineRoomActions(
+	actions: readonly OnlineRoomAction[],
+	env?: OnlineRoomEnv,
+): OnlineRoomState {
 	const state = createInitialOnlineRoomState();
 	for (const action of actions) {
-		applyOnlineRoomAction(state, action);
+		applyOnlineRoomAction(state, action, env);
 		state.v += 1;
 	}
 	return state;

@@ -30,6 +30,7 @@ export interface StorageValueByKey {
 		state: import('../../../shared/onlineGame').OnlineRoomState;
 		version: number;
 	} | null;
+	game_reports: string | null;
 	last_lobby_settings: import('../../../shared/onlineGame').LobbySettings | null;
 	pending_created_room: string | null;
 	dark_mode: boolean;

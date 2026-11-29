@@ -31,7 +31,7 @@ See `project_animation.md` for what the various animations are and how they are 
 - `server/` is a Cloudflare Worker: `/signal` introduces the browsers of a room to one another (the package's `handleSignal` and `SignalHub`), `/api/*` keeps users and finished games in D1 (`server/src/api.ts`), and everything else is the built client.
 - D1 stores users and games. Drizzle table definitions live in `server/src/schema.ts` and the SQL in `server/migrations/`.
 - Use Drizzle for all runtime DB operations: select, insert, update, delete, and returning rows. Do not use raw SQL strings for app behavior.
-- A finished game is reported once, by the browser hosting its room (`POST /api/games`); `shared/history.ts` builds the entry. History and stats read `/api/history`.
+- A finished game carries a shared `gameId` (created on game start with `createGameId`) and `endedAt` in `OnlineRoomState`. Every browser in the room reports it through `createGameReporter` (`PUT /api/games/:id`) backed by a `localStorage` outbox that retries across reloads and outages; the Worker mounts `handleGameReport` and inserts with `onConflictDoNothing()`, so duplicates are ignored. History and stats read `/api/history`.
 
 ## Current Status
 
@@ -45,7 +45,7 @@ See `project_animation.md` for what the various animations are and how they are 
 - Keep the UI clean and simple: avoid scoreboard-like side info, extra helper copy, or notification-board clutter unless it is strictly required for immediate gameplay decisions.
 - Own cards are hidden but hint metadata is always visible.
 - Persist clue metadata per card: known color/value and exclusions.
-- Client persistence should use `LS` and `useLocalStorage` from `client/src/utils/utils.ts`; that module initializes the `debug_id` namespace once, so callers should not read or scope `localStorage` directly.
+- Client persistence uses `@stefan.inc/local-storage/react` (`LS` and `useLocalStorage` from `client/src/utils/utils.ts`), which namespaces keys by `?debug_id=` / `?DEBUG_ID=`; callers should not touch `localStorage` directly.
 - `W` is the white rules suit. The client may render it with a warm high-contrast color, but labels and docs should still call it white.
 
 ## Best Practices

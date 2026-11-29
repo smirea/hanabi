@@ -1,7 +1,10 @@
 import {
+	createGameId,
+	createGameReporter,
 	createWebRtcTransport,
 	joinRoom,
 	peerId,
+	type GameReporter,
 	type RoomSession,
 	type Transport,
 } from '@stefan.inc/game-networking';
@@ -14,6 +17,7 @@ import {
 	peerIdForUser,
 	selectRoomViewState,
 	userIdFromPeerId,
+	type GameHistoryEntry,
 	type RoomDirectoryInfo,
 	type RoomMsg,
 } from '../../../shared/onlineGame';
@@ -76,12 +80,30 @@ function readStoredClientKey(): string | null {
 }
 
 let transport: Transport | undefined;
+let gameReporter: GameReporter<GameHistoryEntry> | undefined;
+const reportSentListeners = new Set<() => void>();
 
 /** The network every room is on. `/signal` only introduces browsers; a room's game never passes through it. */
 function network(): Transport {
 	transport ??= createWebRtcTransport({ signalUrl: new URL('/signal', window.location.href).href });
 	return transport;
 }
+
+/** Persistent outbox for finished games; every browser in a room reports under the shared game id. */
+function reporter(): GameReporter<GameHistoryEntry> {
+	gameReporter ??= createGameReporter<GameHistoryEntry>({
+		url: `${apiBase}/games`,
+		storage: LS.storage(),
+		storageKey: storageKeys.gameReports,
+		onSent: () => {
+			for (const listener of reportSentListeners) listener();
+		},
+	});
+	return gameReporter;
+}
+
+// Flush any finished games left over from a previous session as soon as the app opens.
+if (typeof window !== 'undefined') reporter();
 
 type KeptRoom = { code: string; state: OnlineRoomState; version: number };
 
@@ -127,6 +149,7 @@ function openRoom(
 		parseMsg,
 		parsePresence: () => null,
 		parseState,
+		report: reporter().observe(state => completedGame(code, state)),
 		...(resume ? { resume } : {}),
 	});
 }
@@ -264,6 +287,7 @@ export function useGameHistory(enabled = true) {
 		if (!enabled) return;
 
 		try {
+			await reporter().flush();
 			const payload = await readJson<HistoryResponse>(
 				await fetch(`${apiBase}/history`, { headers: { Accept: 'application/json' } }),
 			);
@@ -277,27 +301,14 @@ export function useGameHistory(enabled = true) {
 		void reloadHistory();
 	}, [reloadHistory]);
 
+	useEffect(() => {
+		if (!enabled) return;
+		const onSent = () => void reloadHistory();
+		reportSentListeners.add(onSent);
+		return () => void reportSentListeners.delete(onSent);
+	}, [enabled, reloadHistory]);
+
 	return { history, reloadHistory };
-}
-
-/** Tells the server about a game a room just finished. The browser that hosts the room does, once. */
-async function reportGame(roomCode: string, state: OnlineRoomState): Promise<void> {
-	const endedAt = new Date().toISOString();
-	const entry = completedGame(roomCode, state, endedAt);
-	if (!entry) return;
-
-	const body = JSON.stringify({ id: `${roomCode}:${Date.parse(endedAt)}`, entry });
-	for (let attempt = 1; attempt <= 3; attempt += 1) {
-		try {
-			const response = await fetch(`${apiBase}/games`, {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body,
-			});
-			if (response.ok || (response.status >= 400 && response.status < 500)) return;
-		} catch {}
-		await new Promise(resolve => setTimeout(resolve, 2_000 * attempt));
-	}
 }
 
 /**
@@ -360,14 +371,12 @@ export function useOnlineRoom(roomCode: string, playerName: string, enabled = tr
 		// Only the browser that hosts the room changes it.
 		const apply = (action: OnlineRoomAction) => {
 			const state = session.state ?? createInitialOnlineRoomState();
-			const next = nextOnlineRoomState(state, action);
+			const next = nextOnlineRoomState(state, action, {
+				createGameId: () => createGameId(roomCode),
+			});
 			if (next === state && session.state) return;
 
 			session.setState(next);
-			const wasOver = state.gameState ? isTerminalStatus(state.gameState.status) : false;
-			if (!wasOver && next.gameState && isTerminalStatus(next.gameState.status)) {
-				void reportGame(roomCode, next);
-			}
 			show();
 		};
 		applyRef.current = apply;

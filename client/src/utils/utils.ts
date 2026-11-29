@@ -1,18 +1,14 @@
+import { debugIdFromSearch } from '@stefan.inc/local-storage';
+import { createReactLocalStorage } from '@stefan.inc/local-storage/react';
 import { storageKeys } from './constants';
-import createLocalStorage from './createLocalStorage';
 import type { StorageKey, StorageValueByKey } from './types';
 
 const LEGACY_STORAGE_PREFIX = 'hanabi.';
-const searchParams =
-	typeof location === 'undefined' ? new URLSearchParams() : new URLSearchParams(location.search);
-
-export const DEBUG_ID = searchParams.get('DEBUG_ID') || searchParams.get('debug_id') || null;
+export const DEBUG_ID = debugIdFromSearch();
 
 export function getDebugId(): string | null {
 	return DEBUG_ID;
 }
-
-const storageNamespace = `hanabi${DEBUG_ID ? `-DEBUG_ID=${DEBUG_ID}` : ''}`;
 
 function legacyStorageKey(key: StorageKey): string {
 	const base = `${LEGACY_STORAGE_PREFIX}${key}`;
@@ -50,6 +46,7 @@ function getDefaults(): Partial<StorageValueByKey> {
 	};
 
 	for (const key of Object.values(storageKeys)) {
+		if (key === storageKeys.gameReports) continue;
 		const legacyValue = readLegacyValue(key);
 		if (legacyValue !== undefined) {
 			defaults[key] = legacyValue as never;
@@ -59,7 +56,8 @@ function getDefaults(): Partial<StorageValueByKey> {
 	return defaults;
 }
 
-export const { LS, useLocalStorage } = createLocalStorage<StorageValueByKey>({
-	namespace: storageNamespace,
+export const { LS, useLocalStorage } = createReactLocalStorage<StorageValueByKey>({
+	namespace: 'hanabi',
+	debugId: DEBUG_ID,
 	getDefaults,
 });

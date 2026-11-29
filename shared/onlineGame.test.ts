@@ -151,9 +151,39 @@ test('a finished game returns to the same lobby only after every seated player v
 	vote('player:2');
 
 	expect(state.phase).toBe('lobby');
+	expect(state.gameId).toBeNull();
+	expect(state.endedAt).toBeNull();
 	expect(state.gameState).toBeNull();
 	expect(state.members).toEqual(PLAYERS);
 	expect(state.settings).toEqual(settings);
+});
+
+test('starting a game gives it a shared game id, and finishing records endedAt once', () => {
+	const started = reduceOnlineRoomActions(TWO_PLAYERS_READY, {
+		createGameId: () => 'KQXM:game-1',
+	});
+	expect(started.gameId).toBe('KQXM:game-1');
+	expect(started.endedAt).toBeNull();
+
+	const game = started.gameState!;
+	game.fuseTokensUsed = game.settings.maxFuseTokens - 1;
+	const actor = game.players[game.currentTurnPlayerIndex];
+	// Force a misplay by putting a 5 in hand while fireworks are at 0.
+	const cardId = actor.cards[0];
+	game.cards[cardId].number = 5;
+
+	const finished = nextOnlineRoomState(
+		started,
+		{
+			type: 'game-action',
+			actorId: actor.id,
+			action: { type: 'play', actorId: actor.id, cardId },
+		},
+		{ now: () => '2026-11-29T12:00:00.000Z' },
+	);
+	expect(finished.gameState?.status).toBe('lost');
+	expect(finished.gameId).toBe('KQXM:game-1');
+	expect(finished.endedAt).toBe('2026-11-29T12:00:00.000Z');
 });
 
 test('an action that changes nothing answers with the same room, and one that does leaves the room it was given untouched', () => {

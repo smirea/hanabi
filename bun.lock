@@ -6,7 +6,8 @@
       "name": "hanabi",
       "dependencies": {
         "@phosphor-icons/react": "^2.1.10",
-        "@stefan.inc/game-networking": "^0.3.1",
+        "@stefan.inc/game-networking": "^0.4.0",
+        "@stefan.inc/local-storage": "^0.1.0",
         "@tanstack/react-router": "^1.159.5",
         "@vitejs/plugin-react": "^6.0.1",
         "concurrently": "^9.2.1",
@@ -341,7 +342,9 @@
 
     "@speed-highlight/core": ["@speed-highlight/core@1.2.24", "", {}, "sha512-qeW2e1l78afw8VhRPfPQ1Gjj+KU5XFQ/OFV5ti6eTa9bruO7mJyZtA4vw0ofqmA3tKCkROE9xLk3VZoeRc98nw=="],
 
-    "@stefan.inc/game-networking": ["@stefan.inc/game-networking@0.3.1", "", {}, "sha512-aV/EHd1bDLjTRdu8dl+rDf4lac2uzITyRYIMGnq6Lyxh3VuTEJlH6kD3S1BADkE9dsDQ6N5gLrqsdlgp5+x6+g=="],
+    "@stefan.inc/game-networking": ["@stefan.inc/game-networking@0.4.0", "", {}, "sha512-2CEbbyk8xLw+vy7jTtaDjlTNt/8FAJastBkP0upjblfl8k5jPWbtwVWrqACYeYSzpV2X5mREuGjKVla3q6fr2A=="],
+
+    "@stefan.inc/local-storage": ["@stefan.inc/local-storage@0.1.0", "", { "peerDependencies": { "react": ">=18.0.0", "svelte": ">=5.7.0" }, "optionalPeers": ["react", "svelte"] }, "sha512-NZbj6torJ+PwbDYjLJY+LmeYadYGu53LFvBgPhmfmvNgdLxNcRDb3rMOhjit97dBdihvC4nVc6K9SoFm23ilaA=="],
 
     "@tanstack/history": ["@tanstack/history@1.154.14", "", {}, "sha512-xyIfof8eHBuub1CkBnbKNKQXeRZC4dClhmzePHVOEel4G7lk/dW+TQ16da7CFdeNLv6u6Owf5VoBQxoo6DFTSA=="],
 

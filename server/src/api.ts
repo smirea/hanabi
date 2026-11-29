@@ -1,6 +1,7 @@
+import { handleGameReport } from '@stefan.inc/game-networking/worker';
 import { desc, eq, inArray } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
-import { isTerminalStatus, userNameKey } from '../../shared/history';
+import { parseGameHistoryEntry, userNameKey } from '../../shared/history';
 import {
 	sanitizePlayerName,
 	type GameHistoryEntry,
@@ -24,9 +25,6 @@ class HttpError extends Error {
 	}
 }
 
-const ROOM_CODE = /^[A-Z]{4}$/;
-const GAME_ID = /^[A-Z]{4}:[\w:.-]{1,64}$/;
-
 /**
  * Everything the game keeps outside its players' browsers: who its users are, and the games they finished. A room
  * itself lives in the browsers, which meet through `/signal`.
@@ -36,6 +34,12 @@ export async function handleApi(request: Request, database: D1Database): Promise
 	const { pathname } = new URL(request.url);
 	const route = `${request.method} ${pathname.replace(/^\/api/, '')}`;
 	try {
+		const reported = await handleGameReport(request, {
+			parse: parseGameHistoryEntry,
+			save: (id, entry) => saveGame(db, id, entry),
+		});
+		if (reported) return reported;
+
 		switch (route) {
 			case 'GET /status':
 				return Response.json({ ok: true });
@@ -50,10 +54,6 @@ export async function handleApi(request: Request, database: D1Database): Promise
 				return Response.json({
 					games: (await allGames(db)).map(publicEntry),
 				} satisfies HistoryResponse);
-			case 'POST /games': {
-				const body = await readBody<{ id?: unknown; entry?: unknown }>(request);
-				return Response.json(await recordGame(db, body.id, body.entry));
-			}
 			case 'GET /admin/summary': {
 				const all = await allGames(db);
 				return Response.json({ users: historyUsers(all), games: all });
@@ -164,34 +164,12 @@ function publicEntry(game: StoredGame): GameHistoryEntry {
 	return entry as GameHistoryEntry;
 }
 
-/** Keeps a finished game. The browser hosting a room reports each of its games once; a repeat changes nothing. */
-async function recordGame(db: Db, id: unknown, raw: unknown) {
-	const entry = raw as Partial<GameHistoryEntry> | null;
-	if (
-		typeof id !== 'string' ||
-		!GAME_ID.test(id) ||
-		typeof entry !== 'object' ||
-		entry === null ||
-		typeof entry.roomCode !== 'string' ||
-		!ROOM_CODE.test(entry.roomCode) ||
-		!id.startsWith(`${entry.roomCode}:`) ||
-		typeof entry.score !== 'number' ||
-		typeof entry.status !== 'string' ||
-		!isTerminalStatus(entry.status) ||
-		typeof entry.endedAt !== 'string' ||
-		Number.isNaN(Date.parse(entry.endedAt)) ||
-		!Array.isArray(entry.players) ||
-		!Array.isArray(entry.playerStats)
-	) {
-		throw new HttpError('Invalid game', 400);
-	}
-	const text = JSON.stringify(entry);
-	if (text.length > 16_384) throw new HttpError('Invalid game', 400);
+/** Keeps a finished game idempotently. Every browser in a room reports under the game's shared id; repeats are ignored. */
+async function saveGame(db: Db, id: string, entry: GameHistoryEntry): Promise<void> {
 	await db
 		.insert(games)
-		.values({ id, roomCode: entry.roomCode, endedAt: entry.endedAt, entry: text })
+		.values({ id, roomCode: entry.roomCode, endedAt: entry.endedAt, entry: JSON.stringify(entry) })
 		.onConflictDoNothing();
-	return { ok: true, id };
 }
 
 function userIdFromPlayerId(playerId: string): number | null {
