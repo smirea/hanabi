@@ -1,7 +1,6 @@
-import { deleteAdminGame, deleteAdminRoom, deleteAdminUser } from './adminDebugApi';
+import { deleteAdminGame, deleteAdminUser } from './adminDebugApi';
 
 interface DebugServerNamespace {
-	deleteRoom: (roomCode: string) => Promise<unknown>;
 	deleteUser: (input: { userId?: number | null; name?: string | null }) => Promise<unknown>;
 	deleteGame: (gameId: string) => Promise<unknown>;
 }
@@ -26,7 +25,6 @@ export function installDebugServerNamespace(): void {
 		window.dispatchEvent(event);
 	};
 	root.DEBUG.server = {
-		deleteRoom: deleteAdminRoom,
 		deleteUser: deleteAdminUser,
 		deleteGame: deleteAdminGame,
 	};

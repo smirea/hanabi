@@ -136,24 +136,8 @@ export interface UserRecord {
 	name: string;
 }
 
-export interface RoomResponse {
-	room: RoomViewState;
-}
-
-export interface DirectoryResponse {
-	rooms: RoomDirectoryListing[];
-}
-
 export interface HistoryResponse {
 	games: GameHistoryEntry[];
-}
-
-export interface CurrentRoomResponse {
-	roomCode: string | null;
-}
-
-export interface VersionResponse {
-	committedAt: string | null;
 }
 
 export interface UserResponse {
@@ -162,6 +146,42 @@ export interface UserResponse {
 
 export function playerIdForUser(userId: number): GamePlayerId {
 	return `player:${userId}`;
+}
+
+/** A user's id on the network, which takes no colon. */
+export function peerIdForUser(userId: number): string {
+	return `u${userId}`;
+}
+
+export function userIdFromPeerId(peerId: string): number | null {
+	const match = /^u(\d+)$/.exec(peerId);
+	return match ? Number(match[1]) : null;
+}
+
+/**
+ * What crosses a room besides its state, which every browser mirrors from the one that hosts it: a player's action,
+ * sent to the host. An action that changes nothing is dropped without a word, as the server used to do.
+ */
+export type RoomMsg = { t: 'action'; action: OnlineRoomAction };
+
+/** What a room's host tells the room directory about it. */
+export interface RoomDirectoryInfo {
+	players: string[];
+	phase: RoomPhase;
+}
+
+/**
+ * The room after `action`, or the same room when the action changes nothing. `state` is never changed. The browser
+ * that hosts a room applies every player's actions with this.
+ */
+export function nextOnlineRoomState(
+	state: OnlineRoomState,
+	action: OnlineRoomAction,
+): OnlineRoomState {
+	const next = structuredClone(state);
+	if (!applyOnlineRoomAction(next, action)) return state;
+	next.v = state.v + 1;
+	return next;
 }
 
 export function cloneLobbySettings(

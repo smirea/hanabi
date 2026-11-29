@@ -1,4 +1,18 @@
 {
-	"extends": "../tsconfig.json",
-	"include": ["src", "../shared"]
+	"compilerOptions": {
+		"lib": ["ESNext"],
+		"target": "ESNext",
+		"module": "ESNext",
+		"moduleDetection": "force",
+		"moduleResolution": "Bundler",
+		"allowImportingTsExtensions": true,
+		"verbatimModuleSyntax": true,
+		"noEmit": true,
+		"strict": true,
+		"skipLibCheck": true,
+		"noFallthroughCasesInSwitch": true,
+		"noImplicitOverride": true,
+		"types": ["@cloudflare/workers-types"]
+	},
+	"include": ["src", "../shared/history.ts", "../shared/onlineGame.ts", "../shared/game.ts"]
 }

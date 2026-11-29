@@ -1,8 +1,6 @@
 import { storageKeys } from './constants';
 
 export type {
-	CurrentRoomResponse,
-	DirectoryResponse,
 	GameAction,
 	GameHistoryEntry,
 	GameHistoryPlayerStats,
@@ -14,11 +12,9 @@ export type {
 	RoomMember,
 	RoomMemberView,
 	RoomPhase,
-	RoomResponse,
 	RoomViewState,
 	UserRecord,
 	UserResponse,
-	VersionResponse,
 } from '../../../shared/onlineGame';
 
 export type StorageKey = (typeof storageKeys)[keyof typeof storageKeys];
@@ -29,6 +25,11 @@ export interface StorageValueByKey {
 	server_user_id: number | null;
 	server_client_key: string;
 	current_room: string | null;
+	room_state: {
+		code: string;
+		state: import('../../../shared/onlineGame').OnlineRoomState;
+		version: number;
+	} | null;
 	last_lobby_settings: import('../../../shared/onlineGame').LobbySettings | null;
 	pending_created_room: string | null;
 	dark_mode: boolean;

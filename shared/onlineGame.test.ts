@@ -4,6 +4,7 @@ import {
 	applyOnlineRoomAction,
 	cloneLobbySettings,
 	createInitialOnlineRoomState,
+	nextOnlineRoomState,
 	reduceOnlineRoomActions,
 	type OnlineRoomState,
 	type RoomMember,
@@ -153,4 +154,25 @@ test('a finished game returns to the same lobby only after every seated player v
 	expect(state.gameState).toBeNull();
 	expect(state.members).toEqual(PLAYERS);
 	expect(state.settings).toEqual(settings);
+});
+
+test('an action that changes nothing answers with the same room, and one that does leaves the room it was given untouched', () => {
+	const empty = createInitialOnlineRoomState();
+	const before = JSON.stringify(empty);
+	const joined = nextOnlineRoomState(empty, {
+		type: 'join',
+		actorId: 'player:1',
+		userId: 1,
+		name: 'Alex',
+	});
+
+	expect(joined.members.map(member => member.name)).toEqual(['Alex']);
+	expect(joined.v).toBe(empty.v + 1);
+	expect(JSON.stringify(empty)).toBe(before);
+	expect(
+		nextOnlineRoomState(joined, { type: 'join', actorId: 'player:1', userId: 1, name: 'Alex' }),
+	).toBe(joined);
+	expect(nextOnlineRoomState(joined, { type: 'set-ready', actorId: 'player:9', ready: true })).toBe(
+		joined,
+	);
 });

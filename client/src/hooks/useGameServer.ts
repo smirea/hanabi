@@ -1,19 +1,34 @@
+import {
+	createWebRtcTransport,
+	joinRoom,
+	peerId,
+	type RoomSession,
+	type Transport,
+} from '@stefan.inc/game-networking';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { completedGame, isTerminalStatus } from '../../../shared/history';
+import {
+	buildRoomMembers,
+	createInitialOnlineRoomState,
+	nextOnlineRoomState,
+	peerIdForUser,
+	selectRoomViewState,
+	userIdFromPeerId,
+	type RoomDirectoryInfo,
+	type RoomMsg,
+} from '../../../shared/onlineGame';
 import { playerIdForUser } from '../onlineGame';
 import { parseRoomCode } from '../roomCodes';
 import { storageKeys } from '../utils/constants';
 import { LS } from '../utils/utils';
 import type {
-	DirectoryResponse,
 	HistoryResponse,
 	OnlineRoomAction,
+	OnlineRoomState,
 	RoomDirectoryListing,
-	RoomResponse,
 	RoomViewState,
 	UserRecord,
 	UserResponse,
-	CurrentRoomResponse,
-	VersionResponse,
 } from '../utils/types';
 
 const apiBase = '/api';
@@ -60,70 +75,91 @@ function readStoredClientKey(): string | null {
 	return typeof clientKey === 'string' && clientKey.trim() ? clientKey : null;
 }
 
-export function useCurrentRoomResume(enabled = true) {
-	const [roomCode, setRoomCode] = useState<string | null>(null);
-	const [isLoading, setIsLoading] = useState(enabled);
+let transport: Transport | undefined;
 
-	useEffect(() => {
-		let cancelled = false;
-
-		async function loadCurrentRoom() {
-			if (!enabled) {
-				setRoomCode(null);
-				setIsLoading(false);
-				return;
-			}
-
-			const userId = getStoredUserId();
-			const clientKey = readStoredClientKey();
-			if (!userId && !clientKey) {
-				setRoomCode(null);
-				setIsLoading(false);
-				return;
-			}
-
-			setIsLoading(true);
-			try {
-				const params = new URLSearchParams();
-				if (userId) params.set('userId', String(userId));
-				if (clientKey) params.set('clientKey', clientKey);
-				const payload = await readJson<CurrentRoomResponse>(
-					await fetch(`${apiBase}/users/current-room?${params.toString()}`, {
-						headers: { Accept: 'application/json' },
-					}),
-				);
-				if (!cancelled) setRoomCode(payload.roomCode);
-			} catch {
-				if (!cancelled) setRoomCode(null);
-			} finally {
-				if (!cancelled) setIsLoading(false);
-			}
-		}
-
-		void loadCurrentRoom();
-		return () => {
-			cancelled = true;
-		};
-	}, [enabled]);
-
-	return { roomCode, isLoading };
+/** The network every room is on. `/signal` only introduces browsers; a room's game never passes through it. */
+function network(): Transport {
+	transport ??= createWebRtcTransport({ signalUrl: new URL('/signal', window.location.href).href });
+	return transport;
 }
 
+type KeptRoom = { code: string; state: OnlineRoomState; version: number };
+
+/** The room this browser last held, to carry on from after a reload or when every player dropped out at once. */
+function keptRoom(code: string): { state: OnlineRoomState; version: number } | undefined {
+	const kept = LS.get(storageKeys.roomState) as KeptRoom | null | undefined;
+	return kept && kept.code === code ? { state: kept.state, version: kept.version } : undefined;
+}
+
+function parseMsg(raw: unknown): RoomMsg {
+	const msg = raw as Partial<RoomMsg> | null;
+	const action = msg?.action as Partial<OnlineRoomAction> | undefined;
+	if (
+		msg?.t !== 'action' ||
+		typeof action?.type !== 'string' ||
+		typeof action.actorId !== 'string'
+	) {
+		throw new TypeError('not a room message');
+	}
+	return { t: 'action', action: action as OnlineRoomAction };
+}
+
+function parseState(raw: unknown): OnlineRoomState {
+	const state = raw as Partial<OnlineRoomState> | null;
+	if (!state || !Array.isArray(state.members) || typeof state.phase !== 'string') {
+		throw new TypeError('not a room');
+	}
+	return state as OnlineRoomState;
+}
+
+function openRoom(
+	code: string,
+	user: UserRecord,
+	create: boolean,
+): RoomSession<RoomMsg, null, OnlineRoomState> {
+	const resume = keptRoom(code);
+	return joinRoom<RoomMsg, null, OnlineRoomState>({
+		selfId: peerId(peerIdForUser(user.id)),
+		name: user.name,
+		transport: network(),
+		room: code,
+		create,
+		parseMsg,
+		parsePresence: () => null,
+		parseState,
+		...(resume ? { resume } : {}),
+	});
+}
+
+export function useCurrentRoomResume(enabled = true) {
+	const kept = enabled ? (LS.get(storageKeys.roomState) as KeptRoom | null | undefined) : null;
+	return { roomCode: parseRoomCode(kept?.code ?? ''), isLoading: false };
+}
+
+/** Takes this browser's user out of a room it is no longer looking at, when anyone is still in it to tell. */
 export async function leaveRoomForStoredUser(roomCode: string): Promise<void> {
 	const code = parseRoomCode(roomCode);
 	const userId = getStoredUserId();
+	const kept = LS.get(storageKeys.roomState) as KeptRoom | null | undefined;
+	if (kept?.code === code) LS.delete(storageKeys.roomState);
 	if (!code || !userId) return;
 
-	await readJson<RoomResponse>(
-		await fetch(`${apiBase}/rooms/${encodeURIComponent(code)}/actions`, {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({
-				userId,
-				action: { type: 'leave', actorId: playerIdForUser(userId) },
-			}),
-		}),
-	);
+	const session = openRoom(code, { id: userId, name: 'Player' }, false);
+	const leave: OnlineRoomAction = { type: 'leave', actorId: playerIdForUser(userId) };
+	await new Promise<void>(resolve => {
+		const done = () => {
+			clearTimeout(timer);
+			resolve();
+		};
+		const timer = setTimeout(done, 5_000);
+		session.on('state', () => {
+			session.send({ t: 'action', action: leave });
+			// The host answers with the room without this player, which is when the message has surely left.
+			setTimeout(done, 500);
+		});
+		session.on('error', done);
+	});
+	session.close();
 }
 
 async function readJson<T>(response: Response): Promise<T> {
@@ -140,34 +176,7 @@ async function readJson<T>(response: Response): Promise<T> {
 }
 
 export function useAppVersion(enabled = true) {
-	const [versionText, setVersionText] = useState<string | null>(null);
-
-	useEffect(() => {
-		let cancelled = false;
-
-		async function loadVersion() {
-			if (!enabled) {
-				setVersionText(null);
-				return;
-			}
-
-			try {
-				const payload = await readJson<VersionResponse>(
-					await fetch(`${apiBase}/version`, { headers: { Accept: 'application/json' } }),
-				);
-				if (!cancelled) setVersionText(formatVersionText(payload.committedAt));
-			} catch {
-				if (!cancelled) setVersionText(null);
-			}
-		}
-
-		void loadVersion();
-		return () => {
-			cancelled = true;
-		};
-	}, [enabled]);
-
-	return { versionText };
+	return { versionText: enabled ? formatVersionText(__COMMITTED_AT__) : null };
 }
 
 export function useServerUser(name: string, enabled = true) {
@@ -217,28 +226,25 @@ export function useServerUser(name: string, enabled = true) {
 export function useRoomDirectory(enabled = true) {
 	const [rooms, setRooms] = useState<RoomDirectoryListing[]>([]);
 
-	const reloadDirectory = useCallback(async () => {
+	useEffect(() => {
 		if (!enabled) return;
 
-		try {
-			const payload = await readJson<DirectoryResponse>(
-				await fetch(`${apiBase}/rooms`, { headers: { Accept: 'application/json' } }),
+		return network().watchRooms(listed => {
+			setRooms(
+				listed
+					.flatMap(({ room, info }) => {
+						const { players, phase } = (info ?? {}) as Partial<RoomDirectoryInfo>;
+						const code = parseRoomCode(room);
+						if (!code || !Array.isArray(players) || (phase !== 'lobby' && phase !== 'playing'))
+							return [];
+						return [{ code, players: players.map(String), phase }];
+					})
+					.sort((a, b) => a.code.localeCompare(b.code)),
 			);
-			setRooms(payload.rooms);
-		} catch {
-			setRooms([]);
-		}
+		});
 	}, [enabled]);
 
-	useEffect(() => {
-		void reloadDirectory();
-		if (!enabled) return;
-
-		const interval = window.setInterval(() => void reloadDirectory(), 2500);
-		return () => window.clearInterval(interval);
-	}, [enabled, reloadDirectory]);
-
-	return { rooms, reloadDirectory };
+	return { rooms };
 }
 
 export function useGameHistory(enabled = true) {
@@ -264,140 +270,160 @@ export function useGameHistory(enabled = true) {
 	return { history, reloadHistory };
 }
 
+/** Tells the server about a game a room just finished. The browser that hosts the room does, once. */
+async function reportGame(roomCode: string, state: OnlineRoomState): Promise<void> {
+	const endedAt = new Date().toISOString();
+	const entry = completedGame(roomCode, state, endedAt);
+	if (!entry) return;
+
+	const body = JSON.stringify({ id: `${roomCode}:${Date.parse(endedAt)}`, entry });
+	for (let attempt = 1; attempt <= 3; attempt += 1) {
+		try {
+			const response = await fetch(`${apiBase}/games`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body,
+			});
+			if (response.ok || (response.status >= 400 && response.status < 500)) return;
+		} catch {}
+		await new Promise(resolve => setTimeout(resolve, 2_000 * attempt));
+	}
+}
+
+/**
+ * One player's place in a room. A room has no server: every browser in it holds the whole room, one of them hosts
+ * it and applies everyone's actions, and when that one leaves another carries on from the room it held.
+ */
 export function useOnlineRoom(roomCode: string, playerName: string, enabled = true) {
 	const { user, userError, ensureUser } = useServerUser(playerName, enabled);
 	const [room, setRoom] = useState<RoomViewState | null>(null);
 	const [roomError, setRoomError] = useState<string | null>(null);
-	const [wasKicked, setWasKicked] = useState(false);
-	const joinedRoomRef = useRef<string | null>(null);
-
-	const reloadRoom = useCallback(async (): Promise<RoomViewState | null> => {
-		if (!enabled) return null;
-
-		const currentUser = user ?? (await ensureUser());
-		if (!currentUser) return null;
-
-		try {
-			const payload = await readJson<RoomResponse>(
-				await fetch(`${apiBase}/rooms/${encodeURIComponent(roomCode)}?userId=${currentUser.id}`, {
-					headers: { Accept: 'application/json' },
-				}),
-			);
-			setRoom(payload.room);
-			setRoomError(null);
-			return payload.room;
-		} catch (error) {
-			setRoomError(error instanceof Error ? error.message : 'Unable to load room');
-			return null;
-		}
-	}, [enabled, ensureUser, roomCode, user]);
-
-	const joinRoom = useCallback(async (): Promise<RoomViewState | null> => {
-		if (!enabled) return null;
-
-		const currentUser = user ?? (await ensureUser());
-		if (!currentUser) return null;
-
-		try {
-			const payload = await readJson<RoomResponse>(
-				await fetch(`${apiBase}/rooms/${encodeURIComponent(roomCode)}/join`, {
-					method: 'POST',
-					headers: { 'Content-Type': 'application/json' },
-					body: JSON.stringify({
-						userId: currentUser.id,
-						clientKey: getStoredClientKey(),
-						name: playerName,
-					}),
-				}),
-			);
-			setRoom(payload.room);
-			joinedRoomRef.current = roomCode;
-			setRoomError(null);
-			return payload.room;
-		} catch (error) {
-			setRoomError(error instanceof Error ? error.message : 'Unable to join room');
-			return null;
-		}
-	}, [enabled, ensureUser, playerName, roomCode, user]);
+	const sessionRef = useRef<RoomSession<RoomMsg, null, OnlineRoomState> | null>(null);
+	const applyRef = useRef<(action: OnlineRoomAction) => void>(() => {});
+	const nameRef = useRef(playerName);
+	nameRef.current = playerName;
+	// Set once this player leaves, so that the room without them does not sit them back down.
+	const leftRef = useRef(false);
 
 	useEffect(() => {
-		if (!enabled) {
+		if (enabled && !user) void ensureUser();
+	}, [enabled, ensureUser, user]);
+
+	useEffect(() => {
+		if (!enabled || !user) {
 			setRoom(null);
-			setWasKicked(false);
-			joinedRoomRef.current = null;
 			return;
 		}
 
-		void joinRoom();
-	}, [enabled, joinRoom]);
+		const userId = user.id;
+		const actorId = playerIdForUser(userId);
+		leftRef.current = false;
+		const session = openRoom(roomCode, user, true);
+		sessionRef.current = session;
 
-	useEffect(() => {
-		if (!enabled || !user) return;
-
-		const events = new EventSource(
-			`${apiBase}/rooms/${encodeURIComponent(roomCode)}/events?userId=${encodeURIComponent(String(user.id))}`,
-		);
-		const handleKick = () => {
-			setWasKicked(true);
-			setRoom(null);
-			setRoomError(null);
-			events.close();
-		};
-		const updateRoom = (event: Event) => {
-			try {
-				const payload = JSON.parse((event as MessageEvent<string>).data) as RoomResponse;
-				setRoom(payload.room);
-				setRoomError(null);
-			} catch {
-				void reloadRoom();
+		const show = () => {
+			const state = session.state;
+			if (state) {
+				LS.set({ [storageKeys.roomState]: { code: roomCode, state, version: session.version } });
 			}
+			const live = session.status === 'connected' && state !== undefined;
+			setRoom(selectRoomViewState(state ?? null, userId, live ? 'connected' : 'connecting'));
+			if (!live || session.role !== 'host') return;
+
+			const terminal = state.gameState ? isTerminalStatus(state.gameState.status) : false;
+			const info: RoomDirectoryInfo = {
+				players: buildRoomMembers(state.members, state.spectatorIds, state.readyPlayerIds).map(
+					member => member.name,
+				),
+				phase: state.phase,
+			};
+			session.publish(state.members.length > 0 && !terminal ? info : null);
 		};
 
-		events.addEventListener('room', updateRoom);
-		events.addEventListener('room-deleted', handleKick);
-		events.addEventListener('user-deleted', handleKick);
-		events.onmessage = updateRoom;
-		events.onerror = () => void reloadRoom();
-		return () => events.close();
-	}, [enabled, reloadRoom, roomCode, user]);
+		// Only the browser that hosts the room changes it.
+		const apply = (action: OnlineRoomAction) => {
+			const state = session.state ?? createInitialOnlineRoomState();
+			const next = nextOnlineRoomState(state, action);
+			if (next === state && session.state) return;
+
+			session.setState(next);
+			const wasOver = state.gameState ? isTerminalStatus(state.gameState.status) : false;
+			if (!wasOver && next.gameState && isTerminalStatus(next.gameState.status)) {
+				void reportGame(roomCode, next);
+			}
+			show();
+		};
+		applyRef.current = apply;
+
+		const dispatch = (action: OnlineRoomAction) => {
+			if (session.role === 'host') apply(action);
+			else session.send({ t: 'action', action });
+		};
+		// Sits this player down, and renames them where they already sit. It changes nothing otherwise.
+		const sitDown = () => {
+			if (leftRef.current || session.status !== 'connected') return;
+			if (session.role === 'peer' && !session.state) return;
+			dispatch({ type: 'join', actorId, userId, name: nameRef.current });
+		};
+
+		const stops = [
+			session.on('state', state => {
+				setRoomError(null);
+				show();
+				if (!state.members.some(member => member.id === actorId)) sitDown();
+			}),
+			session.on('status', () => {
+				show();
+				sitDown();
+			}),
+			session.on('role', () => {
+				show();
+				sitDown();
+			}),
+			session.on('message', (msg, from) => {
+				if (session.role !== 'host') return;
+				const sender = userIdFromPeerId(from);
+				// A player acts only for themselves.
+				if (sender === null || msg.action.actorId !== playerIdForUser(sender)) return;
+				if (msg.action.type === 'join' && msg.action.userId !== sender) return;
+				apply(msg.action);
+			}),
+			session.on('error', error => {
+				if (error.fatal) {
+					setRoomError(
+						error.code === 'replaced'
+							? 'This room is open in another tab of yours.'
+							: error.message,
+					);
+				}
+			}),
+		];
+		show();
+		sitDown();
+
+		return () => {
+			for (const stop of stops) stop();
+			if (sessionRef.current === session) sessionRef.current = null;
+			session.close();
+		};
+	}, [enabled, roomCode, user]);
 
 	const sendAction = useCallback(
 		async (action: OnlineRoomAction): Promise<RoomViewState | null> => {
-			if (!enabled) return null;
+			const session = sessionRef.current;
+			if (!enabled || !session || !user) return null;
 
-			const currentUser = user ?? (await ensureUser());
-			if (!currentUser) return null;
-
-			try {
-				const payload = await readJson<RoomResponse>(
-					await fetch(`${apiBase}/rooms/${encodeURIComponent(roomCode)}/actions`, {
-						method: 'POST',
-						headers: { 'Content-Type': 'application/json' },
-						body: JSON.stringify({ userId: currentUser.id, action }),
-					}),
-				);
-				setRoom(payload.room);
-				setRoomError(null);
-				return payload.room;
-			} catch (error) {
-				setRoomError(error instanceof Error ? error.message : 'Unable to update room');
-				void reloadRoom();
-				return null;
-			}
+			if (action.type === 'leave') leftRef.current = true;
+			if (session.role === 'host') applyRef.current(action);
+			else if (!session.send({ t: 'action', action })) setRoomError('Reconnecting to the room');
+			if (action.type === 'leave') LS.delete(storageKeys.roomState);
+			return selectRoomViewState(session.state ?? null, user.id);
 		},
-		[enabled, ensureUser, reloadRoom, roomCode, user],
+		[enabled, user],
 	);
 
 	return useMemo(
-		() => ({
-			room,
-			user,
-			error: roomError ?? userError,
-			wasKicked,
-			joinRoom,
-			reloadRoom,
-			sendAction,
-		}),
-		[joinRoom, reloadRoom, room, roomError, sendAction, user, userError, wasKicked],
+		() => ({ room, user, error: roomError ?? userError, wasKicked: false, sendAction }),
+		[room, roomError, sendAction, user, userError],
 	);
 }

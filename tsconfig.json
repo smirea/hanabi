@@ -15,5 +15,6 @@
 		"noImplicitOverride": true,
 		"types": ["bun-types", "vite/client"]
 	},
-	"include": ["client/src", "server/src", "shared"]
+	// The Worker in `server` is checked against the Workers runtime by its own tsconfig.
+	"include": ["client/src", "shared"]
 }

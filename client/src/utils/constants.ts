@@ -16,6 +16,7 @@ export const storageKeys = {
 	serverUserId: 'server_user_id',
 	serverClientKey: 'server_client_key',
 	currentRoom: 'current_room',
+	roomState: 'room_state',
 	lastLobbySettings: 'last_lobby_settings',
 	pendingCreatedRoom: 'pending_created_room',
 	darkMode: 'dark_mode',

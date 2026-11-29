@@ -5,18 +5,20 @@
 	"scripts": {
 		"routes:gen": "cd client && bunx tsr generate",
 		"routes:watch": "cd client && bunx tsr watch",
-		"server:dev": "API_PORT=${API_PORT:-3001} bun --watch server/src/index.ts",
+		"server:dev": "cd server && wrangler d1 migrations apply hanabi --local && wrangler dev --ip 127.0.0.1 --port ${API_PORT:-3001} --show-interactive-dev-session=false",
 		"client:dev": "CLIENT_PORT=${CLIENT_PORT:-3000} VITE_API_URL=${VITE_API_URL:-http://localhost:3001} bun --filter client dev",
 		"dev": "bun run routes:gen && concurrently --restart-tries=-1 --restart-after=1000 --names 'server,client' --prefix-colors 'green,cyan' 'bun run server:dev' 'bun run client:dev'",
 		"build": "bun run routes:gen && bun --filter client build",
-		"preview": "bun run build && SERVE_CLIENT=1 API_PORT=${PORT:-3000} bun server/src/index.ts",
+		"preview": "bun run build && cd server && wrangler d1 migrations apply hanabi --local && wrangler dev --ip 127.0.0.1 --port ${PORT:-3000} --show-interactive-dev-session=false",
 		"lint": "./scripts/lint.sh",
 		"lint:ci": "oxlint -c oxlint.json --type-aware . && oxfmt --check --ignore-path .oxfmtignore .",
-		"typecheck": "bun check",
-		"test": "bun test"
+		"typecheck": "bun check && bun check -p server",
+		"test": "bun test",
+		"deploy": "bun run build && cd server && wrangler d1 migrations apply hanabi --remote && wrangler deploy"
 	},
 	"dependencies": {
 		"@phosphor-icons/react": "^2.1.10",
+		"@stefan.inc/game-networking": "^0.3.0",
 		"@tanstack/react-router": "^1.159.5",
 		"@vitejs/plugin-react": "^6.0.1",
 		"concurrently": "^9.2.1",
@@ -28,12 +30,14 @@
 		"vite": "^8.0.10"
 	},
 	"devDependencies": {
+		"@cloudflare/workers-types": "^5.20261129.1",
 		"@tanstack/router-cli": "^1.159.4",
 		"@types/bun": "^1.4.4",
 		"@types/react": "^19.2.13",
 		"@types/react-dom": "^19.2.3",
 		"oxfmt": "^0.79.0",
 		"oxlint": "^1.94.0",
-		"oxlint-tsgolint": "^7.0.2007"
+		"oxlint-tsgolint": "^7.0.2007",
+		"wrangler": "4.169.0"
 	}
 }

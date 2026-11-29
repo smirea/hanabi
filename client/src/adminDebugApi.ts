@@ -1,9 +1,7 @@
-import type { GameHistoryEntry, RoomDirectoryListing } from './utils/types';
+import type { GameHistoryEntry } from './utils/types';
 
 export interface AdminDebugGame extends GameHistoryEntry {
 	id: string;
-	startActionId: number;
-	endActionId: number;
 }
 
 export interface AdminDebugUser {
@@ -14,7 +12,6 @@ export interface AdminDebugUser {
 }
 
 export interface AdminDebugSummary {
-	rooms: RoomDirectoryListing[];
 	users: AdminDebugUser[];
 	games: AdminDebugGame[];
 }
@@ -46,10 +43,6 @@ export async function loadAdminDebugSummary(): Promise<AdminDebugSummary> {
 	return readJson<AdminDebugSummary>(
 		await fetch('/api/admin/summary', { headers: { Accept: 'application/json' } }),
 	);
-}
-
-export function deleteAdminRoom(roomCode: string): Promise<unknown> {
-	return postAdmin('delete-room', { roomCode });
 }
 
 export function deleteAdminUser(input: {

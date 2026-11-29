@@ -26,3 +26,5 @@ output/playwright
 
 # Playwright CLI artifacts
 .playwright-cli/
+.wrangler
+.dev.vars

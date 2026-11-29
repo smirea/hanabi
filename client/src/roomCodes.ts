@@ -1,3 +1,4 @@
+import { createRoomCode as newRoomCode } from '@stefan.inc/game-networking';
 import { ROOM_CODE_LENGTH } from './utils/constants';
 
 export function parseRoomCode(raw: string): string | null {
@@ -10,20 +11,5 @@ export function parseRoomCode(raw: string): string | null {
 }
 
 export function createRoomCode(): string {
-	const bytes = new Uint8Array(ROOM_CODE_LENGTH);
-
-	if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
-		crypto.getRandomValues(bytes);
-	} else {
-		for (let index = 0; index < bytes.length; index += 1) {
-			bytes[index] = Math.floor(Math.random() * 256);
-		}
-	}
-
-	let code = '';
-	for (const value of bytes) {
-		code += 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[value % 26];
-	}
-
-	return code;
+	return newRoomCode(ROOM_CODE_LENGTH);
 }

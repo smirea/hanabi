@@ -11,13 +11,13 @@ import type { ReactNode } from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
 	deleteAdminGame,
-	deleteAdminRoom,
 	deleteAdminUser,
 	loadAdminDebugSummary,
 	type AdminDebugGame,
 	type AdminDebugSummary,
 	type AdminDebugUser,
 } from '../adminDebugApi';
+import { useRoomDirectory } from '../hooks/useGameServer';
 import { withPersistentSearch } from '../navigation';
 
 function formatDay(value: string): string {
@@ -71,6 +71,8 @@ function plural(value: number, label: string): string {
 export function AdminDebugScreen() {
 	const navigate = useNavigate();
 	const [summary, setSummary] = useState<AdminDebugSummary | null>(null);
+	// Rooms live in their players' browsers: the directory lists the ones a host has published.
+	const { rooms: openRooms } = useRoomDirectory();
 	const [isLoading, setIsLoading] = useState(false);
 	const [busyAction, setBusyAction] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);
@@ -108,11 +110,6 @@ export function AdminDebugScreen() {
 		},
 		[reload],
 	);
-
-	const deleteRoom = (roomCode: string) => {
-		if (!window.confirm(`Delete room ${roomCode}? Connected players will be kicked home.`)) return;
-		void runAction(`room:${roomCode}`, () => deleteAdminRoom(roomCode));
-	};
 
 	const deleteUser = (user: AdminDebugUser) => {
 		if (
@@ -180,12 +177,11 @@ export function AdminDebugScreen() {
 							<AdminSection
 								icon={<DoorOpen size={15} weight='bold' aria-hidden />}
 								title='Open Rooms'
-								count={summary?.rooms.length ?? 0}
+								count={openRooms.length}
 							>
-								{summary?.rooms.length ? (
+								{openRooms.length ? (
 									<div className='admin-debug-list'>
-										{summary.rooms.map(room => {
-											const key = `room:${room.code}`;
+										{openRooms.map(room => {
 											return (
 												<article className='admin-debug-row' key={room.code}>
 													<div className='admin-debug-row-main'>
@@ -195,13 +191,6 @@ export function AdminDebugScreen() {
 															<span>{room.players.length ? room.players.join(', ') : 'Empty'}</span>
 														</div>
 													</div>
-													<DeleteButton
-														label={`Delete room ${room.code}`}
-														disabled={busyAction !== null}
-														busy={busyAction === key}
-														testId={`admin-debug-delete-room-${room.code}`}
-														onClick={() => deleteRoom(room.code)}
-													/>
 												</article>
 											);
 										})}
