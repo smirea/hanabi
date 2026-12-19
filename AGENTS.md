@@ -50,7 +50,7 @@ See `project_animation.md` for what the various animations are and how they are 
 
 ## Best Practices
 
-- Keep `shared/game.ts` authoritative for gameplay. Client preflight logic is only for UX; the engine/server still enforce legality.
+- Keep `shared/game.ts` authoritative for gameplay. The host and Local Debug apply moves through `hanabiEngine.step` from the boardgame engine. Use the same checks for client feedback. Keep transient card selections in React.
 - Keep room behavior in `shared/onlineGame.ts`; client/server should not fork room-action rules.
 - Use `DEBUG.getState()` and `DEBUG.loadState(stateOrJson)` for manual state setup. Loading state switches to Local Debug.
 - Do not edit `client/src/routeTree.gen.ts` directly; run `bun run routes:gen` after route changes.

@@ -23,15 +23,6 @@ declare global {
 	}
 }
 
-const EMPTY_UI: HanabiState['ui'] = {
-	pendingAction: null,
-	selectedCardId: null,
-	selectedTargetPlayerId: null,
-	selectedHintSuit: null,
-	selectedHintNumber: null,
-	highlightedCardIds: [],
-};
-
 const MOCK_PLAYERS = {
 	ids: ['p1', 'p2', 'p3'],
 	names: ['Ari', 'Blair', 'Casey'],
@@ -233,7 +224,7 @@ function createWinState(): HanabiState {
 
 	state.status = 'won';
 	state.lastRound = null;
-	state.ui = { ...EMPTY_UI };
+
 	state.hintTokens = Math.max(0, Math.min(state.settings.maxHintTokens, 4));
 	state.fuseTokensUsed = 1;
 	state.currentTurnPlayerIndex = 0;
@@ -265,7 +256,7 @@ function createLoseState(): HanabiState {
 
 	state.status = 'lost';
 	state.lastRound = null;
-	state.ui = { ...EMPTY_UI };
+
 	state.hintTokens = 0;
 	state.fuseTokensUsed = state.settings.maxFuseTokens;
 	state.currentTurnPlayerIndex = 0;
@@ -296,7 +287,6 @@ function createGameState(): HanabiState {
 		playerNames: [...MOCK_GAME_PLAYERS.names],
 		shuffleSeed: 23,
 	}).getSnapshot();
-	state.ui = { ...EMPTY_UI };
 
 	fillFireworks(state, { R: 2, Y: 1, G: 3, B: 1, W: 0 });
 	moveCardsToDiscard(state, 10);

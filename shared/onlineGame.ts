@@ -1,11 +1,11 @@
 import { createRng, nextInt, sanitizeLobbyPlayerName, shuffle } from '@stefan.inc/boardgame-engine';
 import {
 	HanabiGame,
-	type CardNumber,
-	type CompletionBonusChoice,
+	hanabiEngine,
+	isTerminalStatus,
+	type GameAction,
 	type HanabiState,
 	type PlayerId as GamePlayerId,
-	type Suit,
 } from './game';
 
 export const ROOM_CODE_LENGTH = 4;
@@ -33,30 +33,7 @@ export const DEFAULT_LOBBY_SETTINGS: LobbySettings = {
 
 export type RoomPhase = 'lobby' | 'playing';
 
-export type GameAction =
-	| {
-			type: 'play';
-			actorId: GamePlayerId;
-			cardId: string;
-			completionBonus?: CompletionBonusChoice;
-	  }
-	| { type: 'discard'; actorId: GamePlayerId; cardId: string }
-	| { type: 'hint-color'; actorId: GamePlayerId; targetPlayerId: GamePlayerId; suit: Suit }
-	| {
-			type: 'hint-number';
-			actorId: GamePlayerId;
-			targetPlayerId: GamePlayerId;
-			number: CardNumber;
-	  }
-	| { type: 'bonus-hint-color'; actorId: GamePlayerId; targetPlayerId: GamePlayerId; suit: Suit }
-	| {
-			type: 'bonus-hint-number';
-			actorId: GamePlayerId;
-			targetPlayerId: GamePlayerId;
-			number: CardNumber;
-	  }
-	| { type: 'bonus-shuffle-discard'; actorId: GamePlayerId; cardId: string }
-	| { type: 'bonus-play-discard'; actorId: GamePlayerId; cardId: string };
+export type { GameAction } from './game';
 
 export interface RoomMember {
 	id: GamePlayerId;
@@ -187,7 +164,8 @@ export function nextOnlineRoomState(
 	action: OnlineRoomAction,
 	env?: OnlineRoomEnv,
 ): OnlineRoomState {
-	const next = structuredClone(state);
+	// The engine preserves untouched cards and logs. Only lobby actions edit members.
+	const next = action.type === 'game-action' ? { ...state } : structuredClone(state);
 	if (!applyOnlineRoomAction(next, action, env)) return state;
 	next.v = state.v + 1;
 	return next;
@@ -346,41 +324,13 @@ export function selectRoomViewState(
 	};
 }
 
-export function applyGameAction(game: HanabiGame, action: GameAction): void {
-	const currentPlayer = game.state.players[game.state.currentTurnPlayerIndex];
-	if (!currentPlayer) throw new Error('Current turn player is missing');
-	if (currentPlayer.id !== action.actorId)
-		throw new Error('Action actor is not the current turn player');
-
-	switch (action.type) {
-		case 'play':
-			return game.playCard(action.cardId, action.completionBonus);
-		case 'discard':
-			return game.discardCard(action.cardId);
-		case 'hint-color':
-			return game.giveColorHint(action.targetPlayerId, action.suit);
-		case 'hint-number':
-			return game.giveNumberHint(action.targetPlayerId, action.number);
-		case 'bonus-hint-color':
-			return game.resolveFlamboyantColorHint(action.targetPlayerId, action.suit);
-		case 'bonus-hint-number':
-			return game.resolveFlamboyantNumberHint(action.targetPlayerId, action.number);
-		case 'bonus-shuffle-discard':
-			return game.resolveFlamboyantShuffleDiscard(action.cardId);
-		case 'bonus-play-discard':
-			return game.resolveFlamboyantPlayDiscard(action.cardId);
-		default:
-			throw new Error(`Unhandled action: ${JSON.stringify(action)}`);
-	}
-}
-
 function getActorMember(state: OnlineRoomState, actorId: GamePlayerId): RoomMember | null {
 	return state.members.find(member => member.id === actorId) ?? null;
 }
 
 function isTerminalGame(state: OnlineRoomState): boolean {
 	const status = state.gameState?.status;
-	return status === 'won' || status === 'lost' || status === 'finished';
+	return status !== undefined && isTerminalStatus(status);
 }
 
 function maybeStartGame(
@@ -550,16 +500,10 @@ export function applyOnlineRoomAction(
 			)
 				return false;
 
-			const wasOver = isTerminalGame(state);
-			const game = HanabiGame.fromState(structuredClone(state.gameState));
-			try {
-				applyGameAction(game, action.action);
-			} catch {
-				return false;
-			}
-
-			state.gameState = game.getSnapshot();
-			if (!wasOver && isTerminalGame(state)) {
+			const result = hanabiEngine.step(state.gameState, action.action);
+			if (!result.ok) return false;
+			state.gameState = result.state;
+			if (isTerminalGame(state)) {
 				state.endedAt = env?.now?.() ?? new Date().toISOString();
 			}
 			return true;

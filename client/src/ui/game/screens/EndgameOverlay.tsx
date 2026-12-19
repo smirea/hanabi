@@ -42,6 +42,7 @@ function ScoreFlavorBadge({
 }
 
 export function EndgameOverlay({
+	suddenDeath,
 	outcome,
 	status,
 	score,
@@ -61,6 +62,7 @@ export function EndgameOverlay({
 	onBackToGame,
 	onVoteForRematch,
 }: {
+	suddenDeath: boolean;
 	outcome: 'win' | 'lose';
 	status: HanabiPerspectiveState['status'];
 	score: number;
@@ -86,7 +88,7 @@ export function EndgameOverlay({
 	const title = status === 'won' ? 'You win' : status === 'lost' ? 'You lost' : 'Game over';
 	const scoreFlavor = getScoreFlavor(score);
 	const [scoreRevealState, setScoreRevealState] = useState<'visible' | 'exiting' | 'hidden'>(
-		reduceMotion ? 'hidden' : 'visible',
+		reduceMotion || suddenDeath ? 'hidden' : 'visible',
 	);
 	const scoreRevealTimers = useRef<number[]>([]);
 
@@ -95,7 +97,7 @@ export function EndgameOverlay({
 	const totalHintsUsed = [...statsByPlayerId.values()].reduce((total, stats) => {
 		return total + stats.hintsGiven;
 	}, 0);
-	const rounds = Math.max(1, Math.ceil(perspective.turn / Math.max(1, players.length)));
+	const rounds = Math.max(1, Math.ceil(perspective.turn / players.length));
 	const rematchPlayerIdSet = new Set(rematchPlayerIds);
 	const viewerWantsRematch = rematchPlayerIdSet.has(viewerId);
 
@@ -209,7 +211,7 @@ export function EndgameOverlay({
 	}
 
 	useEffect(() => {
-		if (reduceMotion) {
+		if (reduceMotion || suddenDeath) {
 			setScoreRevealState('hidden');
 			return;
 		}
@@ -219,7 +221,7 @@ export function EndgameOverlay({
 		scoreRevealTimers.current.push(window.setTimeout(hideScoreReveal, 2400));
 
 		return clearScoreRevealTimers;
-	}, [reduceMotion, seedKey]);
+	}, [reduceMotion, seedKey, suddenDeath]);
 
 	return (
 		<aside
@@ -326,13 +328,18 @@ export function EndgameOverlay({
 						style={{ '--score-flavor-color': scoreFlavor.accent } as CSSProperties}
 						data-testid='endgame-score'
 					>
-						<ScoreFlavorBadge
-							flavor={scoreFlavor}
-							useViewTransitionName={scoreRevealState === 'hidden'}
-						/>
+						{!suddenDeath && (
+							<ScoreFlavorBadge
+								flavor={scoreFlavor}
+								useViewTransitionName={scoreRevealState === 'hidden'}
+							/>
+						)}
 						<div className='endgame-score-card-body'>
-							<span className='endgame-score-value' data-testid='endgame-score-value'>
-								{score}
+							<span
+								className={suddenDeath ? 'endgame-result' : 'endgame-score-value'}
+								data-testid='endgame-score-value'
+							>
+								{suddenDeath ? title : score}
 							</span>
 							<div className='endgame-resources' data-testid='endgame-resources'>
 								<div className='endgame-resource' data-testid='endgame-lives-remaining'>

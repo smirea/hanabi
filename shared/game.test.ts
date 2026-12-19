@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import {
 	HanabiGame,
+	hanabiEngine,
 	getFireworkCardNumbers,
 	type Card,
 	type CardNumber,
@@ -631,4 +632,97 @@ test('sudden death loses when the last copy of a needed card is discarded', () =
 	game.discardCard(game.state.players[1].cards.find(id => game.state.cards[id].suit === 'R')!);
 
 	expect(game.state.status).toBe('lost');
+});
+
+test('the engine rejects illegal actions atomically and shares untouched state on success', () => {
+	const state = new HanabiGame({ shuffleSeed: 42 }).state;
+	const before = structuredClone(state);
+	const cardId = state.players[0].cards[0];
+	const move = { type: 'discard', actorId: 'p1', cardId } as const;
+	expect(hanabiEngine.step(state, { ...move, actorId: 'p2' }).ok).toBeFalse();
+	const result = hanabiEngine.step(state, move);
+	if (!result.ok) throw new Error(result.error);
+	expect(result.trace.map(frame => frame.t)).toEqual(['draw', 'finish']);
+	expect(result.events).toEqual(result.state.logs);
+	expect(result.state.players[1]).toBe(state.players[1]);
+	expect(state).toEqual(before);
+});
+
+test('an empty hand is skipped when all remaining hints would be redundant', () => {
+	const game = new HanabiGame({ deck: twoPlayerDeck(ONES, TWOS) });
+	const { players, cards } = game.state;
+	players[1].cards = [];
+	players[0].cards = players[0].cards.slice(0, 2);
+	const last = cards[players[0].cards[1]];
+	last.hints.color = last.suit;
+	last.hints.number = last.number;
+	game.discardCard(players[0].cards[0]);
+	expect(game.state.hintTokens).toBeGreaterThan(0);
+	expect(game.state.currentTurnPlayerIndex).toBe(0);
+	expect(game.state.status).toBe('active');
+});
+
+test('a free clue without a legal target skips the prompt and finishes the turn', () => {
+	const game = createFlamboyantFiveGame(['free-color-hint']);
+	for (const id of game.state.players[1].cards) game.state.cards[id].suit = 'K';
+	game.playCard(game.state.players[0].cards[0], 'hint');
+	expect(game.state.pendingBonus).toBeNull();
+	expect(game.state.logs.at(-1)).toMatchObject({
+		type: 'bonus',
+		effect: 'free-color-hint',
+		skipped: true,
+	});
+	expect(game.state.turn).toBe(2);
+	expect(game.state.hintTokens).toBe(6);
+});
+
+test('a saved bonus can advance the last blocked firework before the game ends', () => {
+	const game = createFlamboyantFiveGame(['play-discard']);
+	addDiscard(game, 'discard-g1', 'G', 1);
+	for (const player of game.state.players)
+		player.cards = player.cards.filter(id => game.state.cards[id].number !== 1);
+	game.playCard(game.state.players[0].cards[0]);
+	const snapshot = game.getSnapshot();
+	const restored = HanabiGame.fromState(snapshot);
+	expect(restored.state.status).toBe('active');
+	expect(() => restored.discardCard(restored.state.players[0].cards[0])).toThrow();
+	restored.resolveFlamboyantPlayDiscard('discard-g1');
+	expect(restored.state.fireworks.G).toEqual(['discard-g1']);
+	expect(restored.state.turn).toBe(2);
+});
+
+test('a shuffle tile with an empty deck can play a discard and chain another bonus across a legacy reload', () => {
+	const game = createFlamboyantFiveGame(['shuffle-discard', 'free-number-hint']);
+	for (const n of [1, 2, 3, 4] as const) addFireworkCard(game, 'G', n);
+	addDiscard(game, 'g5', 'G', 5);
+	game.playCard(game.state.players[0].cards[0]);
+	const legacy = game.getSnapshot();
+	Reflect.deleteProperty(legacy, 'effects');
+	Reflect.deleteProperty(legacy, 'rng');
+	const restored = HanabiGame.fromState(legacy);
+	restored.resolveFlamboyantPlayDiscard('g5');
+	expect(restored.state.pendingBonus?.effect).toBe('free-number-hint');
+	expect(restored.state.turn).toBe(1);
+	restored.resolveFlamboyantNumberHint('p2', 1);
+	expect(restored.state.turn).toBe(2);
+	expect(restored.state.hintTokens).toBe(6);
+	expect(restored.state.effects).toEqual([]);
+});
+
+test('a shuffled discard loses stale clues and resumes deterministically', () => {
+	const game = createFlamboyantFiveGame(['shuffle-discard']);
+	addDiscard(game, 'g1', 'G', 1);
+	game.state.cards.g1.hints.color = 'G';
+	game.state.cards.g1.hints.notNumbers = [3];
+	game.state.cards.tail = unhintedCard('tail', 'B', 2);
+	game.state.drawDeck.push('tail');
+	game.playCard(game.state.players[0].cards[0]);
+	const restored = HanabiGame.fromState(game.getSnapshot());
+	expect(() => game.resolveFlamboyantPlayDiscard('g1')).toThrow();
+	game.resolveFlamboyantShuffleDiscard('g1');
+	restored.resolveFlamboyantShuffleDiscard('g1');
+	expect(restored.state).toEqual(game.state);
+	expect(game.state.cards.g1.hints).toEqual(unhintedCard('g1', 'G', 1).hints);
+	expect(game.state.players[0].cards).toHaveLength(5);
+	expect(game.state.drawDeck).toHaveLength(1);
 });

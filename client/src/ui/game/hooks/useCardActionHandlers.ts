@@ -1,12 +1,12 @@
 import {
 	shouldPromptForFlamboyantCompletionBonus,
+	inspectHint,
 	type CardId,
 	type HanabiState,
 	type PlayerId,
 	type Suit,
 } from '../../../game';
 import type { GameAction } from '../../../utils/types';
-import { isRedundantHint } from '../utils/hintLogic';
 
 export type PendingCardAction = 'play' | 'discard' | 'hint-color' | 'hint-number' | null;
 
@@ -31,6 +31,11 @@ export function resolveCardSelectionAction({
 	playerId: PlayerId;
 	cardId: CardId;
 }): ResolvedCardSelection {
+	if (state.pendingBonus) {
+		if (state.pendingBonus.effect === 'free-color-hint') pendingAction = 'hint-color';
+		else if (state.pendingBonus.effect === 'free-number-hint') pendingAction = 'hint-number';
+		else return { kind: 'noop' };
+	}
 	if (!pendingAction) {
 		return { kind: 'noop' };
 	}
@@ -92,30 +97,18 @@ export function resolveCardSelectionAction({
 			return { kind: 'invalid-color-hint', cardId };
 		}
 
-		const { redundant, touchedCardIds } = isRedundantHint(state, playerId, {
-			hintType: 'color',
+		return resolveDirectColorHintAction({
+			state,
+			actorId,
+			targetPlayerId: playerId,
 			suit: selectedCard.suit,
 		});
-		if (redundant) {
-			return { kind: 'redundant-hint', touchedCardIds };
-		}
-
-		return {
-			kind: 'action',
-			action: {
-				type: 'hint-color',
-				actorId,
-				targetPlayerId: playerId,
-				suit: selectedCard.suit,
-			},
-		};
 	}
-
 	if (playerId === actorId) {
 		return { kind: 'noop' };
 	}
 
-	const { redundant, touchedCardIds } = isRedundantHint(state, playerId, {
+	const { redundant, touchedCardIds } = inspectHint(state, playerId, {
 		hintType: 'number',
 		number: selectedCard.number,
 	});
@@ -126,7 +119,7 @@ export function resolveCardSelectionAction({
 	return {
 		kind: 'action',
 		action: {
-			type: 'hint-number',
+			type: state.pendingBonus ? 'bonus-hint-number' : 'hint-number',
 			actorId,
 			targetPlayerId: playerId,
 			number: selectedCard.number,
@@ -159,7 +152,7 @@ export function resolveDirectColorHintAction({
 		return { kind: 'noop' };
 	}
 
-	const { redundant, touchedCardIds } = isRedundantHint(state, targetPlayerId, {
+	const { redundant, touchedCardIds } = inspectHint(state, targetPlayerId, {
 		hintType: 'color',
 		suit,
 	});
@@ -170,7 +163,7 @@ export function resolveDirectColorHintAction({
 	return {
 		kind: 'action',
 		action: {
-			type: 'hint-color',
+			type: state.pendingBonus ? 'bonus-hint-color' : 'hint-color',
 			actorId,
 			targetPlayerId,
 			suit,

@@ -11,6 +11,8 @@ import {
 import {
 	BASE_SUITS,
 	HanabiGame,
+	hanabiEngine,
+	isTerminalStatus,
 	type Card,
 	type CardId,
 	type CompletionBonusChoice,
@@ -20,9 +22,9 @@ import {
 	type PlayerId,
 	type Suit,
 	getFireworkCardNumbers,
-	getNextFireworkNumber,
 	isFireworkCardPlayed,
 } from '../../game';
+import { playerHistoryStats } from '../../../../shared/history';
 import { useDebugScreensController } from '../../debugScreens';
 import {
 	cloneLobbySettings,
@@ -87,16 +89,7 @@ const DISCONNECTED_ROOM_VIEW_STATE: RoomViewState = {
 
 const BLACK_COLOR_HINT_MESSAGE = "Can't hint color on black cards";
 
-function isTerminalStatus(status: HanabiPerspectiveState['status']): boolean {
-	return status === 'won' || status === 'lost' || status === 'finished';
-}
-
-function isBonusHintEffect(effect: string): boolean {
-	return effect === 'free-color-hint' || effect === 'free-number-hint';
-}
-
 type PendingBonus = NonNullable<HanabiPerspectiveState['pendingBonus']>;
-type BonusDiscardChoice = { cardId: CardId; card: Card; playable: boolean };
 
 function getBonusPanelTitle(effect: PendingBonus['effect']): string {
 	if (effect === 'free-color-hint') return 'Free Color';
@@ -149,23 +142,6 @@ function renderBonusPanelCopy(pendingBonus: PendingBonus, canAct: boolean): Reac
 		<>{source} and can play a fitting discard.</>
 	) : (
 		<>{source} and is choosing a discard to play.</>
-	);
-}
-
-type BonusCardSelection =
-	| GameAction
-	| 'wild-color-picker'
-	| { kind: 'invalid-color-hint'; cardId: CardId }
-	| null;
-
-function isInvalidColorHintSelection(
-	selection: BonusCardSelection,
-): selection is { kind: 'invalid-color-hint'; cardId: CardId } {
-	return (
-		typeof selection === 'object' &&
-		selection !== null &&
-		'kind' in selection &&
-		selection.kind === 'invalid-color-hint'
 	);
 }
 
@@ -454,13 +430,7 @@ function GameClient({
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [connectionState.members, connectionState.selfPlayerId, connectionState.status, storedTvMode]);
 
-	const onlineGameState = useMemo(() => {
-		if (!connectionState.gameState) {
-			return null;
-		}
-
-		return structuredClone(connectionState.gameState);
-	}, [connectionState.gameState]);
+	const onlineGameState = connectionState.gameState;
 	const activeGameState = isLocalDebugMode ? debugGameState : onlineGameState;
 	const terminalStatusLogId = useMemo(() => {
 		if (!activeGameState) {
@@ -476,42 +446,11 @@ function GameClient({
 
 		return null;
 	}, [activeGameState]);
-	const endgameStatsByPlayerId = useMemo(() => {
-		const stats = new Map<
-			PlayerId,
-			{ hintsGiven: number; hintsReceived: number; plays: number; discards: number }
-		>();
-		if (!activeGameState) {
-			return stats;
-		}
-
-		for (const player of activeGameState.players) {
-			stats.set(player.id, { hintsGiven: 0, hintsReceived: 0, plays: 0, discards: 0 });
-		}
-
-		for (const log of activeGameState.logs) {
-			if (log.type === 'hint') {
-				const actor = stats.get(log.actorId);
-				const target = stats.get(log.targetId);
-				if (actor) actor.hintsGiven += 1;
-				if (target) target.hintsReceived += 1;
-				continue;
-			}
-
-			if (log.type === 'play') {
-				const actor = stats.get(log.actorId);
-				if (actor) actor.plays += 1;
-				continue;
-			}
-
-			if (log.type === 'discard') {
-				const actor = stats.get(log.actorId);
-				if (actor) actor.discards += 1;
-			}
-		}
-
-		return stats;
-	}, [activeGameState]);
+	const endgameStatsByPlayerId = useMemo(
+		() =>
+			activeGameState && terminalStatusLogId ? playerHistoryStats(activeGameState) : new Map(),
+		[activeGameState, terminalStatusLogId],
+	);
 	useEffect(() => {
 		setEndgamePanel('summary');
 		setDismissedEndgameKey(null);
@@ -766,73 +705,11 @@ function GameClient({
 		setIsMenuOpen(false);
 	}, [isLocalDebugMode]);
 
-	function commitLocal(command: () => void): void {
-		try {
-			command();
-			setDebugGameState(debugGame.getSnapshot());
-			clearActionDraft();
-		} catch {}
-	}
-
-	function selectOnlineAction(nextAction: Exclude<PendingCardAction, null>): void {
-		if (isLocalDebugMode || !perspective || !onlineSelfPlayerId) {
-			return;
-		}
-
-		const isTurn = perspective.currentTurnPlayerId === onlineSelfPlayerId;
-		if (!isTurn || connectionState.status !== 'connected' || isTerminalStatus(perspective.status)) {
-			return;
-		}
-
-		if (
-			(nextAction === 'hint-color' || nextAction === 'hint-number') &&
-			perspective.hintTokens <= 0
-		) {
-			return;
-		}
-
+	function handleActionPress(action: PendingCardAction): void {
+		setIsMenuOpen(false);
 		clearHintDraft();
 		setCompletionBonusCardId(null);
-		setPendingAction(nextAction);
-	}
-
-	function handleActionPress(
-		nextAction: Exclude<PendingCardAction, null>,
-		beginLocal: () => void,
-	): void {
-		clearHintDraft();
-		setCompletionBonusCardId(null);
-		if (isLocalDebugMode) {
-			setIsMenuOpen(false);
-			commitLocal(beginLocal);
-			return;
-		}
-
-		selectOnlineAction(nextAction);
-	}
-
-	function handlePlayPress(): void {
-		handleActionPress('play', () => {
-			debugGame.beginPlaySelection();
-		});
-	}
-
-	function handleDiscardPress(): void {
-		handleActionPress('discard', () => {
-			debugGame.beginDiscardSelection();
-		});
-	}
-
-	function handleHintColorPress(): void {
-		handleActionPress('hint-color', () => {
-			debugGame.beginColorHintSelection();
-		});
-	}
-
-	function handleHintNumberPress(): void {
-		handleActionPress('hint-number', () => {
-			debugGame.beginNumberHintSelection();
-		});
+		setPendingAction(action);
 	}
 
 	function applyRedundantHintFeedback(touchedCardIds: CardId[]): void {
@@ -860,64 +737,24 @@ function GameClient({
 		showActionFeedback(BLACK_COLOR_HINT_MESSAGE);
 	}
 
-	function commitLocalAction(action: GameAction): void {
-		if (action.type === 'play') {
-			commitLocal(() => {
-				debugGame.playCard(action.cardId, action.completionBonus);
-			});
+	function submitAction(action: GameAction): void {
+		if (!activeGameState) return;
+		const error = hanabiEngine.check(activeGameState, action);
+		if (error) {
+			showActionFeedback(error);
 			return;
 		}
-
-		if (action.type === 'discard') {
-			commitLocal(() => {
-				debugGame.discardCard(action.cardId);
-			});
-			return;
+		if (isLocalDebugMode) {
+			debugGame.dispatch(action);
+			setDebugGameState(debugGame.getSnapshot());
+		} else {
+			void onlineRoom.sendAction({ type: 'game-action', actorId: action.actorId, action });
 		}
-
-		if (action.type === 'hint-color') {
-			commitLocal(() => {
-				debugGame.giveColorHint(action.targetPlayerId, action.suit);
-			});
-			return;
-		}
-
-		if (action.type === 'hint-number') {
-			commitLocal(() => {
-				debugGame.giveNumberHint(action.targetPlayerId, action.number);
-			});
-			return;
-		}
-
-		if (action.type === 'bonus-hint-color') {
-			commitLocal(() => {
-				debugGame.resolveFlamboyantColorHint(action.targetPlayerId, action.suit);
-			});
-			return;
-		}
-
-		if (action.type === 'bonus-hint-number') {
-			commitLocal(() => {
-				debugGame.resolveFlamboyantNumberHint(action.targetPlayerId, action.number);
-			});
-			return;
-		}
-
-		if (action.type === 'bonus-shuffle-discard') {
-			commitLocal(() => {
-				debugGame.resolveFlamboyantShuffleDiscard(action.cardId);
-			});
-			return;
-		}
-
-		commitLocal(() => {
-			debugGame.resolveFlamboyantPlayDiscard(action.cardId);
-		});
+		clearActionDraft();
 	}
 
 	function applyResolvedCardSelection(
 		resolved: ReturnType<typeof resolveCardSelectionAction>,
-		onAction: (action: GameAction) => void,
 	): void {
 		if (resolved.kind === 'wild-color-picker') {
 			setWildColorHintTargetPlayerId(resolved.targetPlayerId);
@@ -943,299 +780,43 @@ function GameClient({
 			return;
 		}
 
-		onAction(resolved.action);
-	}
-
-	function isDiscardCardPlayable(cardId: CardId): boolean {
-		if (!activeGameState) {
-			return false;
-		}
-
-		const card = activeGameState.cards[cardId];
-		if (!card) {
-			return false;
-		}
-
-		return (
-			getNextFireworkNumber(card.suit, activeGameState.fireworks[card.suit].length) === card.number
-		);
-	}
-
-	function resolveBonusCardSelection({
-		state,
-		actorId,
-		playerId,
-		cardId,
-	}: {
-		state: HanabiState;
-		actorId: PlayerId;
-		playerId: PlayerId;
-		cardId: CardId;
-	}): BonusCardSelection {
-		const pendingBonus = state.pendingBonus;
-		if (!pendingBonus || pendingBonus.actorId !== actorId || playerId === actorId) {
-			return null;
-		}
-
-		const card = state.cards[cardId];
-		if (!card) {
-			return null;
-		}
-
-		if (pendingBonus.effect === 'free-color-hint') {
-			if (card.suit === 'M') {
-				return 'wild-color-picker';
-			}
-
-			if (card.suit === 'K') {
-				return { kind: 'invalid-color-hint', cardId };
-			}
-
-			return {
-				type: 'bonus-hint-color',
-				actorId,
-				targetPlayerId: playerId,
-				suit: card.suit,
-			};
-		}
-
-		if (pendingBonus.effect === 'free-number-hint') {
-			return {
-				type: 'bonus-hint-number',
-				actorId,
-				targetPlayerId: playerId,
-				number: card.number,
-			};
-		}
-
-		return null;
+		submitAction(resolved.action);
 	}
 
 	function handleCardSelect(playerId: PlayerId, cardId: CardId): void {
-		if (isLocalDebugMode) {
-			setIsMenuOpen(false);
-			const actorId = debugGame.state.players[debugGame.state.currentTurnPlayerIndex]?.id;
-			if (!actorId) {
-				return;
-			}
-
-			if (debugGame.state.pendingBonus) {
-				const resolved = resolveBonusCardSelection({
-					state: debugGame.state,
-					actorId,
-					playerId,
-					cardId,
-				});
-				if (resolved === 'wild-color-picker') {
-					setWildColorHintTargetPlayerId(playerId);
-					return;
-				}
-				if (isInvalidColorHintSelection(resolved)) {
-					applyInvalidColorHintFeedback(resolved.cardId);
-					return;
-				}
-				if (resolved) {
-					commitLocalAction(resolved);
-				}
-				return;
-			}
-
-			const resolved = resolveCardSelectionAction({
-				state: debugGame.state,
-				actorId,
-				pendingAction: debugGame.state.ui.pendingAction,
-				playerId,
-				cardId,
-			});
-
-			applyResolvedCardSelection(resolved, action => {
-				commitLocalAction(action);
-			});
-			return;
-		}
-
-		if (!activeGameState || !onlineSelfPlayerId) {
-			return;
-		}
-
-		const actorId = onlineSelfPlayerId;
-		if (activeGameState.pendingBonus) {
-			const resolved = resolveBonusCardSelection({
+		if (!activeGameState || !perspectivePlayerId || !canAct) return;
+		setIsMenuOpen(false);
+		applyResolvedCardSelection(
+			resolveCardSelectionAction({
 				state: activeGameState,
-				actorId,
+				actorId: perspectivePlayerId,
+				pendingAction,
 				playerId,
 				cardId,
-			});
-			if (resolved === 'wild-color-picker') {
-				setWildColorHintTargetPlayerId(playerId);
-				return;
-			}
-			if (isInvalidColorHintSelection(resolved)) {
-				applyInvalidColorHintFeedback(resolved.cardId);
-				return;
-			}
-			if (resolved) {
-				sendOnlineGameAction(resolved);
-				clearActionDraft();
-			}
-			return;
-		}
-
-		if (!pendingAction) {
-			return;
-		}
-
-		const resolved = resolveCardSelectionAction({
-			state: activeGameState,
-			actorId,
-			pendingAction,
-			playerId,
-			cardId,
-		});
-
-		applyResolvedCardSelection(resolved, action => {
-			sendOnlineGameAction(action);
-			clearActionDraft();
-		});
-	}
-
-	function cancelWildColorPicker(): void {
-		clearHintDraft();
-		if (isLocalDebugMode) {
-			commitLocal(() => {
-				debugGame.cancelSelection();
-			});
-			return;
-		}
-
-		clearActionDraft();
-	}
-
-	function cancelCompletionBonusPicker(): void {
-		if (isLocalDebugMode) {
-			commitLocal(() => {
-				debugGame.cancelSelection();
-			});
-			return;
-		}
-
-		clearActionDraft();
+			}),
+		);
 	}
 
 	function handleCompletionBonusPick(completionBonus: CompletionBonusChoice): void {
-		const cardId = completionBonusCardId;
-		if (!cardId) {
-			return;
-		}
-
-		if (isLocalDebugMode) {
-			const actorId = debugGame.state.players[debugGame.state.currentTurnPlayerIndex]?.id;
-			if (!actorId) {
-				return;
-			}
-
-			commitLocalAction({
-				type: 'play',
-				actorId,
-				cardId,
-				completionBonus,
-			});
-			return;
-		}
-
-		if (!onlineSelfPlayerId) {
-			return;
-		}
-
-		sendOnlineGameAction({
+		if (!completionBonusCardId || !perspectivePlayerId) return;
+		submitAction({
 			type: 'play',
-			actorId: onlineSelfPlayerId,
-			cardId,
+			actorId: perspectivePlayerId,
+			cardId: completionBonusCardId,
 			completionBonus,
 		});
-		clearActionDraft();
 	}
 
 	function handleWildColorPick(suit: Suit): void {
-		const targetPlayerId = wildColorHintTargetPlayerId;
-		if (!targetPlayerId) {
-			return;
-		}
-
-		if (suit === 'M') {
-			return;
-		}
-
-		if (isLocalDebugMode) {
-			const actorId = debugGame.state.players[debugGame.state.currentTurnPlayerIndex]?.id;
-			if (!actorId) {
-				return;
-			}
-
-			if (debugGame.state.pendingBonus?.effect === 'free-color-hint') {
-				commitLocalAction({
-					type: 'bonus-hint-color',
-					actorId,
-					targetPlayerId,
-					suit,
-				});
-				clearHintDraft();
-				return;
-			}
-
-			const resolved = resolveDirectColorHintAction({
-				state: debugGame.state,
-				actorId,
-				targetPlayerId,
+		if (!activeGameState || !perspectivePlayerId || !wildColorHintTargetPlayerId) return;
+		applyResolvedCardSelection(
+			resolveDirectColorHintAction({
+				state: activeGameState,
+				actorId: perspectivePlayerId,
+				targetPlayerId: wildColorHintTargetPlayerId,
 				suit,
-			});
-			if (resolved.kind === 'redundant-hint') {
-				applyRedundantHintFeedback(resolved.touchedCardIds);
-				return;
-			}
-
-			if (resolved.kind !== 'action') {
-				return;
-			}
-
-			commitLocalAction(resolved.action);
-			clearHintDraft();
-			return;
-		}
-
-		if (!activeGameState || !onlineSelfPlayerId) {
-			return;
-		}
-
-		if (activeGameState.pendingBonus?.effect === 'free-color-hint') {
-			sendOnlineGameAction({
-				type: 'bonus-hint-color',
-				actorId: onlineSelfPlayerId,
-				targetPlayerId,
-				suit,
-			});
-			clearActionDraft();
-			return;
-		}
-
-		const resolved = resolveDirectColorHintAction({
-			state: activeGameState,
-			actorId: onlineSelfPlayerId,
-			targetPlayerId,
-			suit,
-		});
-		if (resolved.kind === 'redundant-hint') {
-			applyRedundantHintFeedback(resolved.touchedCardIds);
-			return;
-		}
-
-		if (resolved.kind !== 'action') {
-			clearActionDraft();
-			return;
-		}
-
-		sendOnlineGameAction(resolved.action);
-		clearActionDraft();
+			}),
+		);
 	}
 
 	function openLogDrawer(): void {
@@ -1321,7 +902,7 @@ function GameClient({
 			const snapshot = connectionState.gameState;
 			if (snapshot) {
 				try {
-					debugGame.replaceState(structuredClone(snapshot));
+					debugGame.replaceState(snapshot);
 					setDebugGameState(debugGame.getSnapshot());
 				} catch (error) {
 					const message = error instanceof Error ? error.message : 'Unknown debug state error';
@@ -1329,9 +910,6 @@ function GameClient({
 					return;
 				}
 			}
-		} else {
-			debugGame.cancelSelection();
-			setDebugGameState(debugGame.getSnapshot());
 		}
 
 		setIsDebugMode(next);
@@ -1353,8 +931,6 @@ function GameClient({
 		}
 
 		if (isLocalDebugMode) {
-			debugGame.cancelSelection();
-			setDebugGameState(debugGame.getSnapshot());
 			setIsDebugMode(false);
 			return;
 		}
@@ -1419,18 +995,6 @@ function GameClient({
 			type: 'set-rematch',
 			actorId: connectionState.selfPlayerId,
 			rematch: !wantsRematch,
-		});
-	}
-
-	function sendOnlineGameAction(action: GameAction): void {
-		if (!connectionState.selfPlayerId) {
-			return;
-		}
-
-		void onlineRoom.sendAction({
-			type: 'game-action',
-			actorId: action.actorId,
-			action,
 		});
 	}
 
@@ -1672,9 +1236,6 @@ function GameClient({
 	const canAct =
 		(isLocalDebugMode || (connectionState.status === 'connected' && isOnlineTurn)) &&
 		!isActionAnimationRunning;
-	const selectedAction: PendingCardAction = isLocalDebugMode
-		? debugGame.state.ui.pendingAction
-		: pendingAction;
 	const pendingBonus = perspective.pendingBonus;
 	const viewerHandCount =
 		perspective.players.find(player => player.id === perspective.viewerId)?.cards.length ?? 0;
@@ -1692,40 +1253,66 @@ function GameClient({
 			: !gameOver && perspective.drawDeckCount <= 9
 				? 'warning'
 				: null;
-	const bonusDiscardChoices: BonusDiscardChoice[] =
-		pendingBonus && activeGameState
-			? (() => {
-					const choices = [...activeGameState.discardPile]
-						.reverse()
-						.map(cardId => {
-							const card = activeGameState.cards[cardId];
-							if (!card) {
-								return null;
-							}
-							return { cardId, card, playable: isDiscardCardPlayable(cardId) };
-						})
-						.filter((entry): entry is BonusDiscardChoice => entry !== null);
-
-					if (pendingBonus.effect !== 'play-discard') {
-						return choices;
-					}
-
-					const seen = new Set<string>();
-					const suitOrder = activeGameState.settings.activeSuits;
-					return choices
-						.filter(({ card }) => {
-							const key = `${card.suit}:${card.number}`;
-							if (seen.has(key)) return false;
-							seen.add(key);
-							return true;
-						})
-						.sort((left, right) => {
-							const suitDelta =
-								suitOrder.indexOf(left.card.suit) - suitOrder.indexOf(right.card.suit);
-							return suitDelta || left.card.number - right.card.number;
-						});
-				})()
+	const shuffleBonus = pendingBonus?.effect === 'shuffle-discard';
+	const playBonus = pendingBonus?.effect === 'play-discard';
+	const discardChoices =
+		shuffleBonus || playBonus
+			? [...activeGameState.discardPile].reverse().map(id => activeGameState.cards[id])
 			: [];
+	const playableDiscards = pendingBonus
+		? discardChoices.filter(
+				card =>
+					hanabiEngine.check(activeGameState, {
+						type: 'bonus-play-discard',
+						actorId: pendingBonus.actorId,
+						cardId: card.id,
+					}) === null,
+			)
+		: [];
+
+	function discardGrid(cards: Card[], play: boolean) {
+		if (!cards.length || !pendingBonus) return null;
+		const verb = play ? 'Play' : 'Shuffle';
+		const seen = new Set<string>();
+		return (
+			<>
+				{shuffleBonus && playableDiscards.length > 0 && (
+					<span className='bonus-panel-title'>{play ? 'Play instead' : 'Shuffle back'}</span>
+				)}
+				<div
+					className='bonus-discard-grid'
+					data-testid={play && shuffleBonus ? 'bonus-alternative-grid' : 'bonus-discard-grid'}
+				>
+					{cards.map(card => {
+						const key = card.suit + card.number;
+						if (seen.has(key)) return null;
+						seen.add(key);
+						return (
+							<button
+								key={card.id}
+								type='button'
+								className='bonus-discard-choice'
+								style={{ '--bonus-card-color': suitColors[card.suit] } as CSSProperties}
+								onClick={() =>
+									submitAction({
+										type: play ? 'bonus-play-discard' : 'bonus-shuffle-discard',
+										actorId: pendingBonus.actorId,
+										cardId: card.id,
+									})
+								}
+								disabled={!canAct}
+								aria-label={verb + ' ' + suitNames[card.suit] + ' ' + card.number}
+								data-testid={(play && shuffleBonus ? 'bonus-play-' : 'bonus-discard-') + card.id}
+							>
+								<span className='bonus-discard-number'>{card.number}</span>
+								<SuitSymbol suit={card.suit} size={14} className='bonus-discard-suit' />
+							</button>
+						);
+					})}
+				</div>
+			</>
+		);
+	}
 
 	function toggleEndgameLog(): void {
 		setEndgamePanel(current => (current === 'log' ? 'summary' : 'log'));
@@ -1736,39 +1323,6 @@ function GameClient({
 		setDismissedEndgameKey(endgameKey);
 		setIsMenuOpen(false);
 		closeLogDrawer();
-		clearActionDraft();
-	}
-
-	function handleBonusDiscardChoice(cardId: CardId): void {
-		if (!pendingBonus) {
-			return;
-		}
-
-		const actionType =
-			pendingBonus.effect === 'shuffle-discard'
-				? 'bonus-shuffle-discard'
-				: pendingBonus.effect === 'play-discard'
-					? 'bonus-play-discard'
-					: null;
-		if (!actionType) {
-			return;
-		}
-
-		if (isLocalDebugMode) {
-			const actorId = debugGame.state.players[debugGame.state.currentTurnPlayerIndex]?.id;
-			if (!actorId) {
-				return;
-			}
-
-			commitLocalAction({ type: actionType, actorId, cardId });
-			return;
-		}
-
-		if (!onlineSelfPlayerId) {
-			return;
-		}
-
-		sendOnlineGameAction({ type: actionType, actorId: onlineSelfPlayerId, cardId });
 		clearActionDraft();
 	}
 
@@ -1979,9 +1533,9 @@ function GameClient({
 					<div className='action-slot'>
 						<button
 							type='button'
-							className={`action-button danger ${selectedAction === 'discard' ? 'selected' : ''}`}
+							className={`action-button danger ${pendingAction === 'discard' ? 'selected' : ''}`}
 							data-testid='actions-discard'
-							onClick={handleDiscardPress}
+							onClick={() => handleActionPress('discard')}
 							disabled={discardDisabled}
 						>
 							<span className='action-main'>Discard</span>
@@ -1991,9 +1545,9 @@ function GameClient({
 					<div className='action-slot'>
 						<button
 							type='button'
-							className={`action-button ${selectedAction === 'hint-number' ? 'selected' : ''}`}
+							className={`action-button ${pendingAction === 'hint-number' ? 'selected' : ''}`}
 							data-testid='actions-number'
-							onClick={handleHintNumberPress}
+							onClick={() => handleActionPress('hint-number')}
 							disabled={numberHintDisabled}
 						>
 							<span className='action-main'>Number</span>
@@ -2018,9 +1572,9 @@ function GameClient({
 					<div className='action-slot'>
 						<button
 							type='button'
-							className={`action-button ${selectedAction === 'hint-color' ? 'selected' : ''}`}
+							className={`action-button ${pendingAction === 'hint-color' ? 'selected' : ''}`}
 							data-testid='actions-color'
-							onClick={handleHintColorPress}
+							onClick={() => handleActionPress('hint-color')}
 							disabled={colorHintDisabled}
 						>
 							<span className='action-main'>Color</span>
@@ -2030,9 +1584,9 @@ function GameClient({
 					<div className='action-slot'>
 						<button
 							type='button'
-							className={`action-button primary ${selectedAction === 'play' ? 'selected' : ''}`}
+							className={`action-button primary ${pendingAction === 'play' ? 'selected' : ''}`}
 							data-testid='actions-play'
-							onClick={handlePlayPress}
+							onClick={() => handleActionPress('play')}
 							disabled={playDisabled}
 						>
 							<span className='action-main'>Play</span>
@@ -2052,32 +1606,8 @@ function GameClient({
 						{renderBonusPanelCopy(pendingBonus, canAct)}
 					</p>
 
-					{!isBonusHintEffect(pendingBonus.effect) && (
-						<div className='bonus-discard-grid' data-testid='bonus-discard-grid'>
-							{bonusDiscardChoices.map(({ cardId, card, playable }) => {
-								const disabled = !canAct || (pendingBonus.effect === 'play-discard' && !playable);
-								return (
-									<button
-										key={cardId}
-										type='button'
-										className='bonus-discard-choice'
-										style={
-											{
-												'--bonus-card-color': suitColors[card.suit],
-											} as CSSProperties
-										}
-										onClick={() => handleBonusDiscardChoice(cardId)}
-										disabled={disabled}
-										aria-label={`${pendingBonus.effect === 'play-discard' ? 'Play' : 'Shuffle'} ${suitNames[card.suit]} ${card.number}`}
-										data-testid={`bonus-discard-${cardId}`}
-									>
-										<span className='bonus-discard-number'>{card.number}</span>
-										<SuitSymbol suit={card.suit} size={14} className='bonus-discard-suit' />
-									</button>
-								);
-							})}
-						</div>
-					)}
+					{shuffleBonus && discardGrid(discardChoices, false)}
+					{discardGrid(playableDiscards, true)}
 				</aside>
 			)}
 
@@ -2105,7 +1635,7 @@ function GameClient({
 						<button
 							type='button'
 							className='completion-bonus-cancel'
-							onClick={cancelCompletionBonusPicker}
+							onClick={clearActionDraft}
 							aria-label='Cancel'
 							data-testid='completion-bonus-cancel'
 						>
@@ -2134,7 +1664,7 @@ function GameClient({
 						<button
 							type='button'
 							className='wild-color-cancel'
-							onClick={cancelWildColorPicker}
+							onClick={clearActionDraft}
 							aria-label='Cancel'
 							data-testid='wild-color-cancel'
 						>
@@ -2370,6 +1900,7 @@ function GameClient({
 
 			{showEndgameOverlay && (
 				<EndgameOverlay
+					suddenDeath={activeGameState.settings.endlessMode}
 					outcome={endgameOutcome}
 					status={perspective.status}
 					score={perspective.score}

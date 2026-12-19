@@ -9,7 +9,8 @@ import {
 	type Transport,
 } from '@stefan.inc/game-networking';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { completedGame, isTerminalStatus } from '../../../shared/history';
+import { HanabiGame, isTerminalStatus } from '../../../shared/game';
+import { completedGame } from '../../../shared/history';
 import {
 	buildRoomMembers,
 	createInitialOnlineRoomState,
@@ -110,7 +111,9 @@ type KeptRoom = { code: string; state: OnlineRoomState; version: number };
 /** The room this browser last held, to carry on from after a reload or when every player dropped out at once. */
 function keptRoom(code: string): { state: OnlineRoomState; version: number } | undefined {
 	const kept = LS.get(storageKeys.roomState) as KeptRoom | null | undefined;
-	return kept && kept.code === code ? { state: kept.state, version: kept.version } : undefined;
+	return kept && kept.code === code
+		? { state: parseState(kept.state), version: kept.version }
+		: undefined;
 }
 
 function parseMsg(raw: unknown): RoomMsg {
@@ -130,6 +133,12 @@ function parseState(raw: unknown): OnlineRoomState {
 	const state = raw as Partial<OnlineRoomState> | null;
 	if (!state || !Array.isArray(state.members) || typeof state.phase !== 'string') {
 		throw new TypeError('not a room');
+	}
+	if (state.gameState && !state.gameState.effects) {
+		return {
+			...(state as OnlineRoomState),
+			gameState: HanabiGame.fromState(state.gameState).state,
+		};
 	}
 	return state as OnlineRoomState;
 }

@@ -18,13 +18,15 @@
 - Client runtime: Vite in `client/`.
 - Server runtime: a Cloudflare Worker in `server/`.
 - Storage: D1 through Drizzle, for users and finished games only.
+- Game rules and turns use the framework-free core of `@stefan.inc/boardgame-engine`.
 - Multiplayer transport: peer to peer over WebRTC (`@stefan.inc/game-networking`).
 
 ## Architecture
 
 - `client/` contains the mobile React app.
 - `server/` contains the Worker: signaling for the rooms, the user and history API, and the built client.
-- `shared/` contains the game engine and the room reducer.
+- `shared/game.ts` defines Hanabi commands, legality and effects. Online moves and Local Debug use the same `hanabiEngine.step`. A bonus choice pauses the stack before the draw and turn end. Snapshots keep the random generator and pending choice so play can resume after reload.
+- `shared/onlineGame.ts` handles seating, lobby settings, ready and rematch votes, and game identity. The shared game id seeds seating and dealing unless a replay supplies a seed.
 - A room lives in its players' browsers. One hosts it and applies everyone's actions with the shared reducer, the rest mirror it, and another carries on when the host leaves.
 - There are no hosts in the game's sense. Any room member can update lobby settings.
 - Game start requires every seated player to ready up.

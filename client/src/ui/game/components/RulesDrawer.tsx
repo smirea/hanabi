@@ -56,6 +56,7 @@ const RULE_TABS: RulesTab[] = [
 			'When a normal firework is completed with a 5, reveal a bonus tile instead of taking the normal clue bonus.',
 			'Multicolor 5 and black 1 completions can choose the normal clue bonus or a bonus tile.',
 			'Bonuses can gain a clue, recover a fuse and gain a clue, give a free color clue, give a free number clue, shuffle a discard into the deck, or play a currently fitting discard.',
+			'With an empty deck, you can play a fitting discard instead of shuffling it back.',
 			'If a bonus completes another firework, reveal another bonus tile immediately.',
 		],
 	},

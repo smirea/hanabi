@@ -1,4 +1,15 @@
-import { createRng, nextInt, shuffle, type RngState } from '@stefan.inc/boardgame-engine';
+import {
+	advanceTurn,
+	createTurnState,
+	createStackEngine,
+	emitFrames,
+	resolveStack,
+	type ResolveStackOptions,
+	createRng,
+	nextInt,
+	shuffle,
+	type RngState,
+} from '@stefan.inc/boardgame-engine';
 
 export const SUITS = ['R', 'Y', 'G', 'B', 'W', 'M', 'K'] as const;
 const ALL_SUITS = SUITS;
@@ -11,7 +22,31 @@ export type CardNumber = (typeof CARD_NUMBERS)[number];
 export type CardId = string;
 export type PlayerId = string;
 
-export type PendingAction = 'play' | 'discard' | 'hint-color' | 'hint-number' | null;
+export type GameAction =
+	| {
+			type: 'play';
+			actorId: PlayerId;
+			cardId: string;
+			completionBonus?: CompletionBonusChoice;
+	  }
+	| { type: 'discard'; actorId: PlayerId; cardId: string }
+	| { type: 'hint-color'; actorId: PlayerId; targetPlayerId: PlayerId; suit: Suit }
+	| {
+			type: 'hint-number';
+			actorId: PlayerId;
+			targetPlayerId: PlayerId;
+			number: CardNumber;
+	  }
+	| { type: 'bonus-hint-color'; actorId: PlayerId; targetPlayerId: PlayerId; suit: Suit }
+	| {
+			type: 'bonus-hint-number';
+			actorId: PlayerId;
+			targetPlayerId: PlayerId;
+			number: CardNumber;
+	  }
+	| { type: 'bonus-shuffle-discard'; actorId: PlayerId; cardId: string }
+	| { type: 'bonus-play-discard'; actorId: PlayerId; cardId: string };
+
 export type GameStatus = 'active' | 'last_round' | 'won' | 'lost' | 'finished';
 type TerminalGameStatus = Extract<GameStatus, 'won' | 'lost' | 'finished'>;
 type EndReason =
@@ -140,15 +175,6 @@ interface BonusLog {
 
 export type GameLogEntry = HintLog | PlayLog | DiscardLog | DrawLog | StatusLog | BonusLog;
 
-export interface GameUiState {
-	pendingAction: PendingAction;
-	selectedCardId: CardId | null;
-	selectedTargetPlayerId: PlayerId | null;
-	selectedHintSuit: Suit | null;
-	selectedHintNumber: CardNumber | null;
-	highlightedCardIds: CardId[];
-}
-
 export interface GameSettings {
 	includeMulticolor: boolean;
 	includeBlack: boolean;
@@ -169,6 +195,7 @@ export interface LastRoundState {
 
 export interface HanabiState {
 	rng: RngState;
+	effects: Effect[];
 	players: Player[];
 	currentTurnPlayerIndex: number;
 	cards: Record<CardId, Card>;
@@ -180,7 +207,6 @@ export interface HanabiState {
 	status: GameStatus;
 	lastRound: LastRoundState | null;
 	logs: GameLogEntry[];
-	ui: GameUiState;
 	turn: number;
 	nextLogId: number;
 	settings: GameSettings;
@@ -270,7 +296,6 @@ export interface HanabiPerspectiveState {
 	score: number;
 	activeSuits: Suit[];
 	logs: GameLogEntry[];
-	ui: GameUiState;
 	fireworksHeights: Record<Suit, number>;
 	knownUnavailableCounts: PerspectiveCountsBySuit;
 	knownRemainingCounts: PerspectiveCountsBySuit;
@@ -357,15 +382,8 @@ function deepClone<T>(value: T): T {
 	return structuredClone(value);
 }
 
-function createEmptyUiState(): GameUiState {
-	return {
-		pendingAction: null,
-		selectedCardId: null,
-		selectedTargetPlayerId: null,
-		selectedHintSuit: null,
-		selectedHintNumber: null,
-		highlightedCardIds: [],
-	};
+function emptyHints(): CardHints {
+	return { color: null, number: null, notColors: [], notNumbers: [], recentlyHinted: false };
 }
 
 function createEmptyCountsBySuit(): PerspectiveCountsBySuit {
@@ -386,21 +404,392 @@ function addUnique<T>(target: T[], value: T): void {
 	}
 }
 
-function nextKnownColorForTouchedHint(
-	knownColor: Suit | null,
-	hintSuit: Suit,
-	includeMulticolor: boolean,
-): Suit {
-	if (knownColor === null) {
-		return hintSuit;
-	}
+type Hint = { hintType: 'color'; suit: Suit } | { hintType: 'number'; number: CardNumber };
 
-	if (knownColor === hintSuit || knownColor === 'M') {
-		return knownColor;
-	}
-
-	return includeMulticolor ? 'M' : hintSuit;
+function matchesHint(card: Card, hint: Hint): boolean {
+	if (hint.hintType === 'number') return card.number === hint.number;
+	return (
+		BASE_SUITS.some(suit => suit === hint.suit) && (card.suit === hint.suit || card.suit === 'M')
+	);
 }
+
+export function inspectHint(state: HanabiState, targetPlayerId: PlayerId, hint: Hint) {
+	const hand = state.players.find(player => player.id === targetPlayerId)?.cards ?? [];
+	const touchedCardIds = hand.filter(id => matchesHint(state.cards[id], hint));
+	const redundant = hand.every(id => {
+		const { hints } = state.cards[id];
+		const touched = touchedCardIds.includes(id);
+		if (hint.hintType === 'number') {
+			return touched ? hints.number === hint.number : hints.notNumbers.includes(hint.number);
+		}
+		return touched
+			? hints.color === hint.suit || hints.color === 'M'
+			: hints.notColors.includes(hint.suit);
+	});
+	return { touchedCardIds, redundant };
+}
+
+function hasLegalHint(state: HanabiState, actorId: PlayerId, kind?: Hint['hintType']): boolean {
+	return state.players.some(target => {
+		if (target.id === actorId || !target.cards.length) return false;
+		const legal = (hint: Hint) => {
+			const { touchedCardIds, redundant } = inspectHint(state, target.id, hint);
+			return touchedCardIds.length > 0 && !redundant;
+		};
+		return (
+			(kind !== 'number' && BASE_SUITS.some(suit => legal({ hintType: 'color', suit }))) ||
+			(kind !== 'color' && CARD_NUMBERS.some(number => legal({ hintType: 'number', number })))
+		);
+	});
+}
+
+function canAct(state: HanabiState, player: Player): boolean {
+	return player.cards.length > 0 || (state.hintTokens > 0 && hasLegalHint(state, player.id));
+}
+
+function advancePlayer(state: HanabiState): void {
+	const turns = createTurnState(
+		state.players.map(p => p.id),
+		{ startingSeat: currentPlayer(state).id },
+	);
+	turns.skipped = state.players.filter(p => !canAct(state, p)).map(p => p.id);
+	advanceTurn(turns);
+	state.currentTurnPlayerIndex = turns.activeIndex;
+}
+
+function currentPlayer(state: HanabiState): Player {
+	return state.players[state.currentTurnPlayerIndex];
+}
+
+export function isTerminalStatus(status: GameStatus): status is TerminalGameStatus {
+	return status === 'won' || status === 'lost' || status === 'finished';
+}
+
+function playable(state: HanabiState, card: Card): boolean {
+	return getNextFireworkNumber(card.suit, state.fireworks[card.suit].length) === card.number;
+}
+
+function checkAction(state: HanabiState, action: GameAction): string | null {
+	if (isTerminalStatus(state.status)) return 'Game is over';
+	const actor = currentPlayer(state);
+	if (!actor || actor.id !== action.actorId) return 'Not your turn';
+	const bonus = state.pendingBonus?.effect;
+	switch (action.type) {
+		case 'play':
+		case 'discard':
+			if (bonus) return 'Resolve the bonus tile first';
+			if (!actor.cards.includes(action.cardId)) return 'Choose a card from your hand';
+			return null;
+		case 'hint-color':
+		case 'hint-number':
+		case 'bonus-hint-color':
+		case 'bonus-hint-number': {
+			const expected =
+				action.type === 'bonus-hint-color'
+					? 'free-color-hint'
+					: action.type === 'bonus-hint-number'
+						? 'free-number-hint'
+						: undefined;
+			if (bonus !== expected) return 'Wrong clue for this turn';
+			if (!bonus && state.hintTokens <= 0) return 'No hint tokens';
+			if (action.targetPlayerId === actor.id) return 'Cannot target yourself';
+			const { touchedCardIds, redundant } = inspectHint(
+				state,
+				action.targetPlayerId,
+				hintOf(action),
+			);
+			if (!touchedCardIds.length) return 'Hint must touch at least one card';
+			return redundant ? 'Hint would provide no new information' : null;
+		}
+		case 'bonus-shuffle-discard':
+		case 'bonus-play-discard':
+			if (!state.discardPile.includes(action.cardId)) return 'Choose a discard';
+			if (action.type === 'bonus-shuffle-discard')
+				return bonus === 'shuffle-discard' ? null : 'No shuffle bonus';
+			if (bonus !== 'play-discard' && !(bonus === 'shuffle-discard' && !state.drawDeck.length))
+				return 'No play bonus';
+			return playable(state, state.cards[action.cardId]) ? null : 'Discard cannot be played';
+		default:
+			return 'Unknown action';
+	}
+}
+
+type HintAction = Extract<GameAction, { targetPlayerId: PlayerId }>;
+
+function isHintAction(action: GameAction): action is HintAction {
+	return (
+		action.type === 'hint-color' ||
+		action.type === 'hint-number' ||
+		action.type === 'bonus-hint-color' ||
+		action.type === 'bonus-hint-number'
+	);
+}
+
+function hintOf(action: HintAction): Hint {
+	return action.type === 'hint-color' || action.type === 'bonus-hint-color'
+		? { hintType: 'color', suit: action.suit }
+		: { hintType: 'number', number: action.number };
+}
+
+function logId(state: HanabiState): string {
+	return 'log-' + String(state.nextLogId++).padStart(4, '0');
+}
+
+function giveHint(state: HanabiState, action: HintAction, free: boolean): void {
+	const actor = currentPlayer(state);
+	const target = state.players.find(player => player.id === action.targetPlayerId)!;
+	const hint = hintOf(action);
+	const { touchedCardIds } = inspectHint(state, target.id, hint);
+	if (!free) state.hintTokens--;
+	for (const id of target.cards) {
+		const { hints } = state.cards[id];
+		const touched = touchedCardIds.includes(id);
+		hints.recentlyHinted = touched;
+		if (hint.hintType === 'number') {
+			if (touched) hints.number = hint.number;
+			else addUnique(hints.notNumbers, hint.number);
+		} else if (touched) {
+			hints.color = hints.color && hints.color !== hint.suit ? 'M' : hint.suit;
+		} else addUnique(hints.notColors, hint.suit);
+	}
+	state.logs.push({
+		type: 'hint',
+		id: logId(state),
+		turn: state.turn,
+		actorId: actor.id,
+		actorName: actor.name,
+		targetId: target.id,
+		targetName: target.name,
+		hintType: hint.hintType,
+		suit: hint.hintType === 'color' ? hint.suit : null,
+		number: hint.hintType === 'number' ? hint.number : null,
+		touchedCardIds,
+		...(free ? { free: true } : {}),
+	});
+}
+
+function gainHint(state: HanabiState): boolean {
+	if (state.hintTokens >= state.settings.maxHintTokens) return false;
+	state.hintTokens++;
+	return true;
+}
+
+function endGame(state: HanabiState, status: TerminalGameStatus, reason: EndReason): void {
+	state.status = status;
+	state.logs.push({
+		type: 'status',
+		id: logId(state),
+		turn: state.turn,
+		status,
+		reason,
+		score: scoreHanabiState(state),
+	});
+}
+
+function allComplete(state: HanabiState) {
+	return state.settings.activeSuits.every(
+		suit => state.fireworks[suit].length === CARD_NUMBERS.length,
+	);
+}
+
+function remainingCards(state: HanabiState) {
+	return [...state.drawDeck, ...state.players.flatMap(player => player.cards)].map(
+		id => state.cards[id],
+	);
+}
+
+function perfectionPossible(state: HanabiState) {
+	const remaining = remainingCards(state);
+	return state.settings.activeSuits.every(suit =>
+		getFireworkCardNumbers(suit)
+			.slice(state.fireworks[suit].length)
+			.every(number => remaining.some(card => card.suit === suit && card.number === number)),
+	);
+}
+
+function checkEnd(state: HanabiState): void {
+	if (isTerminalStatus(state.status) || state.pendingBonus) return;
+	if (allComplete(state)) endGame(state, 'won', 'all_fireworks_completed');
+	else if (state.players.every(player => !player.cards.length))
+		endGame(state, 'finished', 'no_legal_actions_left');
+	else if (
+		!state.settings.endlessMode &&
+		!remainingCards(state).some(card => playable(state, card))
+	)
+		endGame(state, 'finished', 'no_valid_plays_left');
+}
+
+function logBonus(
+	state: HanabiState,
+	effect: FlamboyantBonus,
+	options: { card?: Card; gainedHint?: boolean; recoveredFuse?: boolean; skipped?: boolean } = {},
+) {
+	const actor = currentPlayer(state);
+	state.logs.push({
+		type: 'bonus',
+		id: logId(state),
+		turn: state.turn,
+		actorId: actor.id,
+		actorName: actor.name,
+		effect,
+		cardId: options.card?.id ?? null,
+		suit: options.card?.suit ?? null,
+		number: options.card?.number ?? null,
+		targetId: null,
+		targetName: null,
+		gainedHint: options.gainedHint ?? false,
+		recoveredFuse: options.recoveredFuse ?? false,
+		skipped: options.skipped ?? false,
+	});
+}
+
+type Effect = { t: 'reveal'; cardId: CardId } | { t: 'choose' } | { t: 'draw' } | { t: 'finish' };
+
+function revealBonus(state: HanabiState, card: Card) {
+	const effect = state.bonusTileDeck.shift()!;
+	state.bonusTileDiscard.push(effect);
+	if (effect === 'gain-hint' || effect === 'recover-fuse-and-gain-hint') {
+		const recoveredFuse = effect === 'recover-fuse-and-gain-hint' && state.fuseTokensUsed > 0;
+		if (recoveredFuse) state.fuseTokensUsed--;
+		logBonus(state, effect, { gainedHint: gainHint(state), recoveredFuse });
+		return;
+	}
+	const actor = currentPlayer(state);
+	state.pendingBonus = {
+		effect,
+		actorId: actor.id,
+		actorName: actor.name,
+		sourceCardId: card.id,
+		sourceSuit: card.suit,
+		sourceNumber: card.number,
+	};
+	emitFrames(state.effects, { t: 'choose' });
+}
+
+function skipImpossibleBonus(state: HanabiState): boolean {
+	const { effect, actorId } = state.pendingBonus!;
+	if (effect === 'free-color-hint' && hasLegalHint(state, actorId, 'color')) return false;
+	if (effect === 'free-number-hint' && hasLegalHint(state, actorId, 'number')) return false;
+	if (effect === 'shuffle-discard' && state.discardPile.length) return false;
+	if (effect === 'play-discard' && state.discardPile.some(id => playable(state, state.cards[id])))
+		return false;
+	logBonus(state, effect, { skipped: true });
+	state.pendingBonus = null;
+	return true;
+}
+
+function applyAction(state: HanabiState, action: GameAction): void {
+	const actor = currentPlayer(state);
+	// A bonus continues the original play, with its draw and turn end still on the stack.
+	const free = !!state.pendingBonus;
+	if (free) {
+		state.effects.pop();
+		state.pendingBonus = null;
+	} else {
+		for (const card of Object.values(state.cards)) card.hints.recentlyHinted = false;
+	}
+	if (isHintAction(action)) {
+		giveHint(state, action, free);
+		if (!free) emitFrames(state.effects, { t: 'finish' });
+		return;
+	}
+	const card = state.cards[action.cardId];
+	if (free) state.discardPile.splice(state.discardPile.indexOf(card.id), 1);
+	else actor.cards.splice(actor.cards.indexOf(card.id), 1);
+
+	const log = {
+		turn: state.turn,
+		actorId: actor.id,
+		actorName: actor.name,
+		cardId: card.id,
+		suit: card.suit,
+		number: card.number,
+	};
+	if (action.type === 'bonus-shuffle-discard') {
+		card.hints = emptyHints();
+		state.drawDeck.splice(nextInt(state.rng, state.drawDeck.length + 1), 0, card.id);
+		logBonus(state, 'shuffle-discard', { card });
+		return;
+	}
+	if (action.type === 'discard') {
+		state.discardPile.push(card.id);
+		state.logs.push({ ...log, id: logId(state), type: 'discard', gainedHint: gainHint(state) });
+	} else {
+		const success = playable(state, card);
+		const useTile =
+			canTriggerFlamboyantBonus(state, card) &&
+			!(
+				action.type === 'play' &&
+				action.completionBonus === 'hint' &&
+				shouldPromptForFlamboyantCompletionBonus(state, card)
+			);
+		if (success) state.fireworks[card.suit].push(card.id);
+		else {
+			state.discardPile.push(card.id);
+			state.fuseTokensUsed++;
+		}
+		if (free) logBonus(state, 'play-discard', { card });
+		else {
+			const gainedHint =
+				success && isFireworkCompletionCard(card.suit, card.number) && !useTile && gainHint(state);
+			state.logs.push({
+				...log,
+				id: logId(state),
+				type: 'play',
+				success,
+				gainedHint,
+				fuseTokensUsed: state.fuseTokensUsed,
+			});
+		}
+		if (state.fuseTokensUsed >= state.settings.maxFuseTokens)
+			endGame(state, 'lost', 'fuse_limit_reached');
+		else if (success && allComplete(state)) endGame(state, 'won', 'all_fireworks_completed');
+		else if (useTile) emitFrames(state.effects, { t: 'reveal', cardId: card.id });
+	}
+	if (!free) {
+		if (
+			!isTerminalStatus(state.status) &&
+			state.settings.endlessMode &&
+			action.type === 'discard' &&
+			!perfectionPossible(state)
+		)
+			endGame(state, 'lost', 'indispensable_card_discarded');
+		emitFrames(state.effects, { t: 'draw' }, { t: 'finish' });
+	}
+}
+
+const effects: ResolveStackOptions<HanabiState, Effect> = {
+	getStack: state => state.effects,
+	isWait: frame => frame.t === 'choose',
+	pruneWait: skipImpossibleBonus,
+	runAuto(state, frame) {
+		switch (frame.t) {
+			case 'reveal':
+				revealBonus(state, state.cards[frame.cardId]);
+				break;
+			case 'draw': {
+				if (isTerminalStatus(state.status)) break;
+				const id = state.drawDeck.shift();
+				if (id) currentPlayer(state).cards.push(id);
+				break;
+			}
+			case 'finish':
+				checkEnd(state);
+				if (!isTerminalStatus(state.status)) {
+					advancePlayer(state);
+					state.turn++;
+				}
+				break;
+		}
+	},
+};
+
+export const hanabiEngine = createStackEngine<HanabiState, Effect, GameAction, GameLogEntry>({
+	...effects,
+	check: checkAction,
+	apply: applyAction,
+	deriveEvents: (before, after) => after.logs.slice(before.logs.length),
+});
 
 export class HanabiGame {
 	public state: HanabiState;
@@ -421,11 +810,14 @@ export class HanabiGame {
 
 	public replaceState(state: HanabiState): void {
 		this.state = HanabiGame.normalizeRestoredState(state);
-		this.finishCurrentTerminalPosition();
-	}
-
-	public isGameOver(): boolean {
-		return HanabiGame.isTerminalStatus(this.state.status);
+		resolveStack(this.state, effects);
+		checkEnd(this.state);
+		if (
+			!isTerminalStatus(this.state.status) &&
+			!this.state.pendingBonus &&
+			!canAct(this.state, currentPlayer(this.state))
+		)
+			advancePlayer(this.state);
 	}
 
 	public getScore(): number {
@@ -515,7 +907,7 @@ export class HanabiGame {
 			score: this.getScore(),
 			activeSuits: [...this.state.settings.activeSuits],
 			logs: deepClone(this.state.logs),
-			ui: deepClone(this.state.ui),
+
 			fireworksHeights,
 			knownUnavailableCounts,
 			knownRemainingCounts,
@@ -524,518 +916,62 @@ export class HanabiGame {
 		};
 	}
 
-	public beginPlaySelection(): void {
-		this.assertTurnCanBePlayed();
-		this.assertNoPendingBonus();
-		const currentPlayer = this.state.players[this.state.currentTurnPlayerIndex];
-		if (currentPlayer.cards.length === 0) {
-			throw new Error('Cannot play with no cards in hand');
-		}
-
-		this.state.ui = {
-			...createEmptyUiState(),
-			pendingAction: 'play',
-		};
+	public dispatch(action: GameAction): void {
+		const result = hanabiEngine.step(this.state, action);
+		if (!result.ok) throw new Error(result.error);
+		this.state = result.state;
 	}
 
-	public beginDiscardSelection(): void {
-		this.assertTurnCanBePlayed();
-		this.assertNoPendingBonus();
-		const currentPlayer = this.state.players[this.state.currentTurnPlayerIndex];
-		if (currentPlayer.cards.length === 0) {
-			throw new Error('Cannot discard with no cards in hand');
-		}
-
-		this.state.ui = {
-			...createEmptyUiState(),
-			pendingAction: 'discard',
-		};
-	}
-
-	public beginColorHintSelection(): void {
-		this.assertTurnCanBePlayed();
-		this.assertNoPendingBonus();
-		if (this.state.hintTokens <= 0) {
-			throw new Error('Cannot give a hint with zero hint tokens');
-		}
-
-		this.state.ui = {
-			...createEmptyUiState(),
-			pendingAction: 'hint-color',
-		};
-	}
-
-	public beginNumberHintSelection(): void {
-		this.assertTurnCanBePlayed();
-		this.assertNoPendingBonus();
-		if (this.state.hintTokens <= 0) {
-			throw new Error('Cannot give a hint with zero hint tokens');
-		}
-
-		this.state.ui = {
-			...createEmptyUiState(),
-			pendingAction: 'hint-number',
-		};
-	}
-
-	public cancelSelection(): void {
-		this.state.ui = createEmptyUiState();
-	}
-
-	public selectCard(cardId: CardId): void {
-		this.assertTurnCanBePlayed();
-		this.assertNoPendingBonus();
-		const pendingAction = this.state.ui.pendingAction;
-		if (pendingAction !== 'play' && pendingAction !== 'discard') {
-			throw new Error('Card selection is only available for play or discard actions');
-		}
-
-		const currentPlayer = this.state.players[this.state.currentTurnPlayerIndex];
-		if (!currentPlayer.cards.includes(cardId)) {
-			throw new Error('Selected card is not in the current player hand');
-		}
-
-		this.state.ui.selectedCardId = cardId;
-		this.state.ui.highlightedCardIds = [cardId];
-	}
-
-	public selectHintTarget(playerId: PlayerId): void {
-		this.assertTurnCanBePlayed();
-		this.assertNoPendingBonus();
-		const pendingAction = this.state.ui.pendingAction;
-		if (pendingAction !== 'hint-color' && pendingAction !== 'hint-number') {
-			throw new Error('Hint target selection is only available for hint actions');
-		}
-
-		const currentPlayer = this.state.players[this.state.currentTurnPlayerIndex];
-		if (currentPlayer.id === playerId) {
-			throw new Error('Cannot target yourself with a hint');
-		}
-
-		const playerExists = this.state.players.some(player => player.id === playerId);
-		if (!playerExists) {
-			throw new Error(`Unknown player: ${playerId}`);
-		}
-
-		this.state.ui.selectedTargetPlayerId = playerId;
-		this.recomputeHintHighlights();
-	}
-
-	public selectHintColor(suit: Suit): void {
-		this.assertTurnCanBePlayed();
-		this.assertNoPendingBonus();
-		if (this.state.ui.pendingAction !== 'hint-color') {
-			throw new Error('Color selection is only available for color hints');
-		}
-
-		if (!this.state.settings.activeSuits.includes(suit)) {
-			throw new Error(`Color ${suit} is not active in this game`);
-		}
-
-		if (suit === 'M') {
-			throw new Error('Cannot call multicolor color hints');
-		}
-
-		if (isBlackSuit(suit)) {
-			throw new Error('Cannot call black color hints');
-		}
-
-		this.state.ui.selectedHintSuit = suit;
-		this.recomputeHintHighlights();
-	}
-
-	public selectHintNumber(number: CardNumber): void {
-		this.assertTurnCanBePlayed();
-		this.assertNoPendingBonus();
-		if (this.state.ui.pendingAction !== 'hint-number') {
-			throw new Error('Number selection is only available for number hints');
-		}
-
-		this.state.ui.selectedHintNumber = number;
-		this.recomputeHintHighlights();
-	}
-
-	public confirmSelection(): void {
-		this.assertTurnCanBePlayed();
-		const pendingAction = this.state.ui.pendingAction;
-		if (pendingAction === null) {
-			throw new Error('No pending action to confirm');
-		}
-
-		if (pendingAction === 'play') {
-			if (!this.state.ui.selectedCardId) {
-				throw new Error('Select a card before confirming play');
-			}
-
-			this.playCard(this.state.ui.selectedCardId);
-			return;
-		}
-
-		if (pendingAction === 'discard') {
-			if (!this.state.ui.selectedCardId) {
-				throw new Error('Select a card before confirming discard');
-			}
-
-			this.discardCard(this.state.ui.selectedCardId);
-			return;
-		}
-
-		if (pendingAction === 'hint-color') {
-			if (!this.state.ui.selectedTargetPlayerId || !this.state.ui.selectedHintSuit) {
-				throw new Error('Select a target and a color before confirming hint');
-			}
-
-			this.giveColorHint(this.state.ui.selectedTargetPlayerId, this.state.ui.selectedHintSuit);
-			return;
-		}
-
-		if (!this.state.ui.selectedTargetPlayerId || !this.state.ui.selectedHintNumber) {
-			throw new Error('Select a target and a number before confirming hint');
-		}
-
-		this.giveNumberHint(this.state.ui.selectedTargetPlayerId, this.state.ui.selectedHintNumber);
-	}
-
-	public playCard(cardId: CardId, completionBonus: CompletionBonusChoice = 'flamboyant'): void {
-		this.assertTurnCanBePlayed();
-		this.assertNoPendingBonus();
-
-		const currentPlayer = this.state.players[this.state.currentTurnPlayerIndex];
-		const cardIndex = currentPlayer.cards.indexOf(cardId);
-		if (cardIndex === -1) {
-			throw new Error('Can only play a card from the current player hand');
-		}
-
-		const card = this.getCardOrThrow(cardId);
-		this.clearRecentHints();
-		currentPlayer.cards.splice(cardIndex, 1);
-
-		const expectedNumber = getNextFireworkNumber(card.suit, this.state.fireworks[card.suit].length);
-		const success = card.number === expectedNumber;
-		let gainedHint = false;
-		let useFlamboyantBonus = false;
-
-		if (success) {
-			this.state.fireworks[card.suit].push(cardId);
-			useFlamboyantBonus = this.shouldUseFlamboyantBonus(card, completionBonus);
-			if (
-				isFireworkCompletionCard(card.suit, card.number) &&
-				!useFlamboyantBonus &&
-				this.state.hintTokens < this.state.settings.maxHintTokens
-			) {
-				this.state.hintTokens += 1;
-				gainedHint = true;
-			}
-		} else {
-			this.state.discardPile.push(cardId);
-			this.state.fuseTokensUsed += 1;
-		}
-
-		this.appendPlayLog(currentPlayer, card, success, gainedHint);
-
-		if (!success && this.state.fuseTokensUsed >= this.state.settings.maxFuseTokens) {
-			this.transitionToTerminalState('lost', 'fuse_limit_reached');
-			this.finalizeAction();
-			return;
-		}
-
-		if (!success && this.state.settings.endlessMode && !this.isPerfectionStillPossible()) {
-			this.transitionToTerminalState('lost', 'indispensable_card_discarded');
-			this.finalizeAction();
-			return;
-		}
-
-		if (success && this.areAllFireworksComplete()) {
-			this.transitionToTerminalState('won', 'all_fireworks_completed');
-			this.finalizeAction();
-			return;
-		}
-
-		if (success && useFlamboyantBonus) {
-			this.revealAndResolveFlamboyantBonus(currentPlayer, card);
-			if (this.state.pendingBonus) {
-				return;
-			}
-		}
-
-		this.finishActionAfterBonus();
+	public playCard(cardId: CardId, completionBonus?: CompletionBonusChoice): void {
+		this.dispatch({ type: 'play', actorId: currentPlayer(this.state).id, cardId, completionBonus });
 	}
 
 	public discardCard(cardId: CardId): void {
-		this.assertTurnCanBePlayed();
-		this.assertNoPendingBonus();
-
-		const currentPlayer = this.state.players[this.state.currentTurnPlayerIndex];
-		const cardIndex = currentPlayer.cards.indexOf(cardId);
-		if (cardIndex === -1) {
-			throw new Error('Can only discard a card from the current player hand');
-		}
-
-		const card = this.getCardOrThrow(cardId);
-		this.clearRecentHints();
-		currentPlayer.cards.splice(cardIndex, 1);
-		this.state.discardPile.push(cardId);
-		const gainedHint = this.state.hintTokens < this.state.settings.maxHintTokens;
-		if (gainedHint) {
-			this.state.hintTokens += 1;
-		}
-
-		this.appendDiscardLog(currentPlayer, card, gainedHint);
-		if (this.state.settings.endlessMode && !this.isPerfectionStillPossible()) {
-			this.transitionToTerminalState('lost', 'indispensable_card_discarded');
-			this.finalizeAction();
-			return;
-		}
-
-		this.finishActionAfterBonus();
+		this.dispatch({ type: 'discard', actorId: currentPlayer(this.state).id, cardId });
 	}
 
 	public giveColorHint(targetPlayerId: PlayerId, suit: Suit): void {
-		if (this.state.pendingBonus) {
-			throw new Error('Resolve the bonus tile before taking another action');
-		}
-
-		this.applyColorHint(targetPlayerId, suit, {
-			spendHintToken: true,
-			free: false,
-			finishTurn: true,
+		this.dispatch({
+			type: 'hint-color',
+			actorId: currentPlayer(this.state).id,
+			targetPlayerId,
+			suit,
 		});
 	}
 
 	public giveNumberHint(targetPlayerId: PlayerId, number: CardNumber): void {
-		if (this.state.pendingBonus) {
-			throw new Error('Resolve the bonus tile before taking another action');
-		}
+		this.dispatch({
+			type: 'hint-number',
+			actorId: currentPlayer(this.state).id,
+			targetPlayerId,
+			number,
+		});
+	}
 
-		this.applyNumberHint(targetPlayerId, number, {
-			spendHintToken: true,
-			free: false,
-			finishTurn: true,
+	public resolveFlamboyantNumberHint(targetPlayerId: PlayerId, number: CardNumber): void {
+		this.dispatch({
+			type: 'bonus-hint-number',
+			actorId: currentPlayer(this.state).id,
+			targetPlayerId,
+			number,
 		});
 	}
 
 	public resolveFlamboyantColorHint(targetPlayerId: PlayerId, suit: Suit): void {
-		this.getPendingBonusOrThrow('free-color-hint');
-		this.applyColorHint(targetPlayerId, suit, {
-			spendHintToken: false,
-			free: true,
-			finishTurn: false,
+		this.dispatch({
+			type: 'bonus-hint-color',
+			actorId: currentPlayer(this.state).id,
+			targetPlayerId,
+			suit,
 		});
-		this.state.pendingBonus = null;
-		this.finishActionAfterBonus();
-	}
-
-	public resolveFlamboyantNumberHint(targetPlayerId: PlayerId, number: CardNumber): void {
-		this.getPendingBonusOrThrow('free-number-hint');
-		this.applyNumberHint(targetPlayerId, number, {
-			spendHintToken: false,
-			free: true,
-			finishTurn: false,
-		});
-		this.state.pendingBonus = null;
-		this.finishActionAfterBonus();
-	}
-
-	public resolveFlamboyantShuffleDiscard(cardId: CardId): void {
-		const pending = this.getPendingBonusOrThrow('shuffle-discard');
-		const card = this.removeCardFromDiscardOrThrow(cardId);
-		const insertAt = nextInt(this.state.rng, this.state.drawDeck.length + 1);
-		this.state.drawDeck.splice(insertAt, 0, cardId);
-		this.appendBonusLog({
-			actorId: pending.actorId,
-			actorName: pending.actorName,
-			effect: 'shuffle-discard',
-			card,
-		});
-		this.state.pendingBonus = null;
-		this.finishActionAfterBonus();
 	}
 
 	public resolveFlamboyantPlayDiscard(cardId: CardId): void {
-		const pending = this.getPendingBonusOrThrow('play-discard');
-		const card = this.getCardOrThrow(cardId);
-		if (!this.state.discardPile.includes(cardId)) {
-			throw new Error('Bonus card must be in the discard pile');
-		}
-
-		if (!this.canCardPlayOnFirework(card)) {
-			throw new Error('Bonus card is not currently playable');
-		}
-
-		this.removeCardFromDiscardOrThrow(cardId);
-		this.state.fireworks[card.suit].push(cardId);
-		this.appendBonusLog({
-			actorId: pending.actorId,
-			actorName: pending.actorName,
-			effect: 'play-discard',
-			card,
-		});
-		this.state.pendingBonus = null;
-
-		if (this.areAllFireworksComplete()) {
-			this.transitionToTerminalState('won', 'all_fireworks_completed');
-			this.finalizeAction();
-			return;
-		}
-
-		if (this.shouldUseFlamboyantBonus(card)) {
-			this.revealAndResolveFlamboyantBonus(
-				{
-					id: pending.actorId,
-					name: pending.actorName,
-				},
-				card,
-			);
-			if (this.state.pendingBonus) {
-				return;
-			}
-		}
-
-		this.finishActionAfterBonus();
+		this.dispatch({ type: 'bonus-play-discard', actorId: currentPlayer(this.state).id, cardId });
 	}
 
-	private applyColorHint(
-		targetPlayerId: PlayerId,
-		suit: Suit,
-		{
-			spendHintToken,
-			free,
-			finishTurn,
-		}: { spendHintToken: boolean; free: boolean; finishTurn: boolean },
-	): void {
-		this.assertTurnCanBePlayed();
-
-		if (!this.state.settings.activeSuits.includes(suit)) {
-			throw new Error(`Color ${suit} is not active in this game`);
-		}
-
-		if (suit === 'M') {
-			throw new Error('Cannot call multicolor color hints');
-		}
-
-		if (isBlackSuit(suit)) {
-			throw new Error('Cannot call black color hints');
-		}
-
-		const currentPlayer = this.state.players[this.state.currentTurnPlayerIndex];
-		const targetPlayer = this.getHintTargetPlayerOrThrow(targetPlayerId);
-		if (spendHintToken && this.state.hintTokens <= 0) {
-			throw new Error('Cannot give a hint with zero hint tokens');
-		}
-
-		const touchedCardIds = targetPlayer.cards.filter(cardId => {
-			const card = this.getCardOrThrow(cardId);
-			return this.doesCardMatchColorHint(card.suit, suit);
-		});
-		if (touchedCardIds.length === 0) {
-			throw new Error(`Hint must touch at least one card (${suit})`);
-		}
-
-		const touchedSet = new Set(touchedCardIds);
-
-		const redundant = targetPlayer.cards.every(cardId => {
-			const card = this.getCardOrThrow(cardId);
-			if (touchedSet.has(cardId)) {
-				const nextColor = nextKnownColorForTouchedHint(
-					card.hints.color,
-					suit,
-					this.state.settings.includeMulticolor,
-				);
-				return nextColor === card.hints.color && !card.hints.notColors.includes(suit);
-			}
-
-			return card.hints.notColors.includes(suit);
-		});
-
-		if (redundant) {
-			throw new Error('Hint would provide no new information');
-		}
-
-		this.clearRecentHints();
-		if (spendHintToken) {
-			this.state.hintTokens -= 1;
-		}
-
-		for (const cardId of targetPlayer.cards) {
-			const card = this.getCardOrThrow(cardId);
-			if (touchedSet.has(cardId)) {
-				card.hints.color = nextKnownColorForTouchedHint(
-					card.hints.color,
-					suit,
-					this.state.settings.includeMulticolor,
-				);
-				card.hints.notColors = card.hints.notColors.filter(value => value !== suit);
-				card.hints.recentlyHinted = true;
-			} else {
-				addUnique(card.hints.notColors, suit);
-			}
-		}
-
-		this.appendHintLog(currentPlayer, targetPlayer, 'color', touchedCardIds, suit, null, free);
-		if (finishTurn) {
-			this.finalizeAction();
-		}
-	}
-
-	private applyNumberHint(
-		targetPlayerId: PlayerId,
-		number: CardNumber,
-		{
-			spendHintToken,
-			free,
-			finishTurn,
-		}: { spendHintToken: boolean; free: boolean; finishTurn: boolean },
-	): void {
-		this.assertTurnCanBePlayed();
-
-		const currentPlayer = this.state.players[this.state.currentTurnPlayerIndex];
-		const targetPlayer = this.getHintTargetPlayerOrThrow(targetPlayerId);
-		if (spendHintToken && this.state.hintTokens <= 0) {
-			throw new Error('Cannot give a hint with zero hint tokens');
-		}
-
-		const touchedCardIds = targetPlayer.cards.filter(
-			cardId => this.state.cards[cardId].number === number,
-		);
-		if (touchedCardIds.length === 0) {
-			throw new Error(`Hint must touch at least one card (${number})`);
-		}
-
-		const touchedSet = new Set(touchedCardIds);
-
-		const redundant = targetPlayer.cards.every(cardId => {
-			const card = this.getCardOrThrow(cardId);
-			if (touchedSet.has(cardId)) {
-				return card.hints.number === number && !card.hints.notNumbers.includes(number);
-			}
-
-			return card.hints.notNumbers.includes(number);
-		});
-
-		if (redundant) {
-			throw new Error('Hint would provide no new information');
-		}
-
-		this.clearRecentHints();
-		if (spendHintToken) {
-			this.state.hintTokens -= 1;
-		}
-
-		for (const cardId of targetPlayer.cards) {
-			const card = this.getCardOrThrow(cardId);
-			if (touchedSet.has(cardId)) {
-				card.hints.number = number;
-				card.hints.notNumbers = card.hints.notNumbers.filter(value => value !== number);
-				card.hints.recentlyHinted = true;
-			} else {
-				addUnique(card.hints.notNumbers, number);
-			}
-		}
-
-		this.appendHintLog(currentPlayer, targetPlayer, 'number', touchedCardIds, null, number, free);
-		if (finishTurn) {
-			this.finalizeAction();
-		}
+	public resolveFlamboyantShuffleDiscard(cardId: CardId): void {
+		this.dispatch({ type: 'bonus-shuffle-discard', actorId: currentPlayer(this.state).id, cardId });
 	}
 
 	private static createInitialState(input: NewGameInput | undefined): HanabiState {
@@ -1049,6 +985,16 @@ export class HanabiGame {
 		const endlessMode = input?.endlessMode ?? false;
 		const maxHintTokens = input?.maxHintTokens ?? 8;
 		const maxFuseTokens = endlessMode ? 1 : (input?.maxFuseTokens ?? 3);
+		if (
+			playerNames.length < 2 ||
+			playerNames.length > 5 ||
+			playerIds.length !== playerNames.length ||
+			new Set(playerIds).size !== playerNames.length
+		)
+			throw new Error('Expected two to five distinct players');
+		const startingPlayerIndex = input?.startingPlayerIndex ?? 0;
+		if (!Number.isInteger(startingPlayerIndex) || !playerIds[startingPlayerIndex])
+			throw new Error('Invalid starting player');
 		const handSize = playerNames.length <= 3 ? 5 : 4;
 		const activeSuits = getActiveSuits(includeMulticolor, includeBlack);
 		const rng = createRng(input?.shuffleSeed ?? crypto.getRandomValues(new Uint32Array(1))[0]);
@@ -1066,13 +1012,7 @@ export class HanabiGame {
 				id: cardId,
 				suit: seed.suit,
 				number: seed.number,
-				hints: {
-					color: null,
-					number: null,
-					notColors: [],
-					notNumbers: [],
-					recentlyHinted: false,
-				},
+				hints: emptyHints(),
 			};
 			drawDeck.push(cardId);
 		}
@@ -1094,7 +1034,6 @@ export class HanabiGame {
 			}
 		}
 
-		const startingPlayerIndex = input?.startingPlayerIndex ?? 0;
 		return {
 			players,
 			rng,
@@ -1116,7 +1055,7 @@ export class HanabiGame {
 			status: 'active',
 			lastRound: null,
 			logs: [],
-			ui: createEmptyUiState(),
+			effects: [],
 			turn: 1,
 			nextLogId: 1,
 			settings: {
@@ -1157,24 +1096,8 @@ export class HanabiGame {
 		return deck;
 	}
 
-	private assertTurnCanBePlayed(): void {
-		if (HanabiGame.isTerminalStatus(this.state.status)) {
-			throw new Error(`Game is over (${this.state.status})`);
-		}
-	}
-
-	private assertNoPendingBonus(): void {
-		if (this.state.pendingBonus) {
-			throw new Error('Resolve the bonus tile before taking another action');
-		}
-	}
-
 	private getCopiesPerCard(suit: Suit, number: CardNumber): number {
 		return getCardCopies(suit, number, this.state.settings.multicolorShortDeck);
-	}
-
-	private static isTerminalStatus(status: GameStatus): status is TerminalGameStatus {
-		return status === 'won' || status === 'lost' || status === 'finished';
 	}
 
 	private getCardOrThrow(cardId: CardId): Card {
@@ -1184,489 +1107,6 @@ export class HanabiGame {
 		}
 
 		return card;
-	}
-
-	private getHintTargetPlayerOrThrow(targetPlayerId: PlayerId): Player {
-		const currentPlayer = this.state.players[this.state.currentTurnPlayerIndex];
-		if (currentPlayer.id === targetPlayerId) {
-			throw new Error('Cannot target yourself with a hint');
-		}
-
-		const targetPlayer = this.state.players.find(player => player.id === targetPlayerId);
-		if (!targetPlayer) {
-			throw new Error(`Unknown player: ${targetPlayerId}`);
-		}
-
-		return targetPlayer;
-	}
-
-	private recomputeHintHighlights(): void {
-		const pendingAction = this.state.ui.pendingAction;
-		if (pendingAction !== 'hint-color' && pendingAction !== 'hint-number') {
-			this.state.ui.highlightedCardIds = [];
-			return;
-		}
-
-		const targetId = this.state.ui.selectedTargetPlayerId;
-		if (!targetId) {
-			this.state.ui.highlightedCardIds = [];
-			return;
-		}
-
-		const target = this.state.players.find(player => player.id === targetId);
-		if (!target) {
-			throw new Error(`Unknown player: ${targetId}`);
-		}
-
-		if (pendingAction === 'hint-color') {
-			if (!this.state.ui.selectedHintSuit) {
-				this.state.ui.highlightedCardIds = [];
-				return;
-			}
-
-			const hintSuit = this.state.ui.selectedHintSuit;
-			this.state.ui.highlightedCardIds = target.cards.filter(cardId => {
-				const card = this.state.cards[cardId];
-				if (!card) {
-					throw new Error(`Unknown card in target hand: ${cardId}`);
-				}
-
-				return this.doesCardMatchColorHint(card.suit, hintSuit);
-			});
-			return;
-		}
-
-		if (!this.state.ui.selectedHintNumber) {
-			this.state.ui.highlightedCardIds = [];
-			return;
-		}
-
-		this.state.ui.highlightedCardIds = target.cards.filter(
-			cardId => this.state.cards[cardId].number === this.state.ui.selectedHintNumber,
-		);
-	}
-
-	private clearRecentHints(): void {
-		for (const card of Object.values(this.state.cards)) {
-			card.hints.recentlyHinted = false;
-		}
-	}
-
-	private doesCardMatchColorHint(cardSuit: Suit, hintSuit: Suit): boolean {
-		if (isBlackSuit(cardSuit) || isBlackSuit(hintSuit)) {
-			return false;
-		}
-
-		if (cardSuit === hintSuit) {
-			return true;
-		}
-
-		return this.state.settings.includeMulticolor && cardSuit === 'M' && hintSuit !== 'M';
-	}
-
-	private shouldUseFlamboyantBonus(
-		card: Card,
-		completionBonus: CompletionBonusChoice = 'flamboyant',
-	): boolean {
-		return (
-			completionBonus === 'flamboyant' &&
-			this.state.settings.includeFlamboyants &&
-			isFireworkCompletionCard(card.suit, card.number) &&
-			this.state.bonusTileDeck.length > 0
-		);
-	}
-
-	private revealAndResolveFlamboyantBonus(
-		actor: Pick<Player, 'id' | 'name'>,
-		sourceCard: Card,
-	): void {
-		const effect = this.state.bonusTileDeck.shift();
-		if (!effect) {
-			return;
-		}
-
-		this.state.bonusTileDiscard.push(effect);
-
-		if (effect === 'gain-hint') {
-			const gainedHint = this.gainHintToken();
-			this.appendBonusLog({ actorId: actor.id, actorName: actor.name, effect, gainedHint });
-			return;
-		}
-
-		if (effect === 'recover-fuse-and-gain-hint') {
-			const recoveredFuse = this.state.fuseTokensUsed > 0;
-			if (recoveredFuse) {
-				this.state.fuseTokensUsed -= 1;
-			}
-
-			const gainedHint = this.gainHintToken();
-			this.appendBonusLog({
-				actorId: actor.id,
-				actorName: actor.name,
-				effect,
-				gainedHint,
-				recoveredFuse,
-			});
-			return;
-		}
-
-		if (effect === 'shuffle-discard') {
-			if (this.state.discardPile.length === 0) {
-				this.appendBonusLog({ actorId: actor.id, actorName: actor.name, effect, skipped: true });
-				return;
-			}
-		}
-
-		if (effect === 'play-discard' && this.getPlayableDiscardCardIds().length === 0) {
-			this.appendBonusLog({ actorId: actor.id, actorName: actor.name, effect, skipped: true });
-			return;
-		}
-
-		this.state.pendingBonus = {
-			effect,
-			actorId: actor.id,
-			actorName: actor.name,
-			sourceCardId: sourceCard.id,
-			sourceSuit: sourceCard.suit,
-			sourceNumber: sourceCard.number,
-		};
-	}
-
-	private gainHintToken(): boolean {
-		if (this.state.hintTokens >= this.state.settings.maxHintTokens) {
-			return false;
-		}
-
-		this.state.hintTokens += 1;
-		return true;
-	}
-
-	private getPendingBonusOrThrow(effect: FlamboyantBonus): PendingFlamboyantBonus {
-		const pending = this.state.pendingBonus;
-		if (!pending || pending.effect !== effect) {
-			throw new Error(`Expected pending bonus ${effect}`);
-		}
-
-		return pending;
-	}
-
-	private removeCardFromDiscardOrThrow(cardId: CardId): Card {
-		const discardIndex = this.state.discardPile.indexOf(cardId);
-		if (discardIndex === -1) {
-			throw new Error('Bonus card must be in the discard pile');
-		}
-
-		this.state.discardPile.splice(discardIndex, 1);
-		return this.getCardOrThrow(cardId);
-	}
-
-	private canCardPlayOnFirework(card: Card): boolean {
-		return getNextFireworkNumber(card.suit, this.state.fireworks[card.suit].length) === card.number;
-	}
-
-	private getPlayableDiscardCardIds(): CardId[] {
-		return this.state.discardPile.filter(cardId => {
-			const card = this.getCardOrThrow(cardId);
-			return this.canCardPlayOnFirework(card);
-		});
-	}
-
-	private finishActionAfterBonus(): void {
-		this.drawCardForPlayer(this.state.currentTurnPlayerIndex);
-		this.finalizeAction();
-	}
-
-	private isPerfectionStillPossible(): boolean {
-		const remaining = createEmptyCountsBySuit();
-
-		for (const cardId of this.state.drawDeck) {
-			const card = this.state.cards[cardId];
-			if (!card) {
-				throw new Error(`Unknown card in drawDeck: ${cardId}`);
-			}
-
-			remaining[card.suit][card.number] += 1;
-		}
-
-		for (const player of this.state.players) {
-			for (const cardId of player.cards) {
-				const card = this.state.cards[cardId];
-				if (!card) {
-					throw new Error(`Unknown card in player hand: ${cardId}`);
-				}
-
-				remaining[card.suit][card.number] += 1;
-			}
-		}
-
-		for (const suit of this.state.settings.activeSuits) {
-			const height = this.state.fireworks[suit].length;
-			for (const number of getFireworkCardNumbers(suit).slice(height)) {
-				if (remaining[suit][number] <= 0) {
-					return false;
-				}
-			}
-		}
-
-		return true;
-	}
-
-	private canAnyFireworkAdvance(): boolean {
-		const remaining = createEmptyCountsBySuit();
-
-		for (const cardId of this.state.drawDeck) {
-			const card = this.state.cards[cardId];
-			if (!card) {
-				throw new Error(`Unknown card in drawDeck: ${cardId}`);
-			}
-
-			remaining[card.suit][card.number] += 1;
-		}
-
-		for (const player of this.state.players) {
-			for (const cardId of player.cards) {
-				const card = this.state.cards[cardId];
-				if (!card) {
-					throw new Error(`Unknown card in player hand: ${cardId}`);
-				}
-
-				remaining[card.suit][card.number] += 1;
-			}
-		}
-
-		for (const suit of this.state.settings.activeSuits) {
-			const height = this.state.fireworks[suit].length;
-			if (height >= CARD_NUMBERS.length) {
-				continue;
-			}
-
-			const nextNumber = getNextFireworkNumber(suit, height);
-			if (nextNumber && remaining[suit][nextNumber] > 0) {
-				return true;
-			}
-		}
-
-		return false;
-	}
-
-	private drawCardForPlayer(playerIndex: number): void {
-		if (this.state.drawDeck.length === 0) {
-			return;
-		}
-
-		const drawnCardId = this.state.drawDeck.shift();
-		if (!drawnCardId) {
-			throw new Error('Draw pile is unexpectedly empty');
-		}
-
-		const player = this.state.players[playerIndex];
-		player.cards.push(drawnCardId);
-	}
-
-	private anyPlayerHasLegalAction(): boolean {
-		for (let index = 0; index < this.state.players.length; index += 1) {
-			if (this.playerHasLegalAction(index)) {
-				return true;
-			}
-		}
-
-		return false;
-	}
-
-	private canPlayerGiveHint(playerIndex: number): boolean {
-		if (this.state.hintTokens <= 0) {
-			return false;
-		}
-
-		for (let index = 0; index < this.state.players.length; index += 1) {
-			if (index === playerIndex) {
-				continue;
-			}
-
-			if (this.state.players[index].cards.length > 0) {
-				return true;
-			}
-		}
-
-		return false;
-	}
-
-	private playerHasLegalAction(playerIndex: number): boolean {
-		const player = this.state.players[playerIndex];
-		if (!player) {
-			throw new Error(`Unknown player index: ${playerIndex}`);
-		}
-
-		if (player.cards.length > 0) {
-			return true;
-		}
-
-		return this.canPlayerGiveHint(playerIndex);
-	}
-
-	private advanceTurn(): void {
-		const playerCount = this.state.players.length;
-		const currentIndex = this.state.currentTurnPlayerIndex;
-
-		for (let offset = 1; offset <= playerCount; offset += 1) {
-			const candidateIndex = (currentIndex + offset) % playerCount;
-			if (this.playerHasLegalAction(candidateIndex)) {
-				this.state.currentTurnPlayerIndex = candidateIndex;
-				return;
-			}
-		}
-
-		this.state.currentTurnPlayerIndex = (currentIndex + 1) % playerCount;
-	}
-
-	private areAllFireworksComplete(): boolean {
-		return this.state.settings.activeSuits.every(
-			suit => this.state.fireworks[suit].length === CARD_NUMBERS.length,
-		);
-	}
-
-	private transitionToTerminalState(status: TerminalGameStatus, reason: EndReason): void {
-		this.state.status = status;
-		this.state.lastRound = null;
-		this.appendStatusLog(status, reason);
-	}
-
-	private finishCurrentTerminalPosition(): void {
-		if (!HanabiGame.isTerminalStatus(this.state.status) && this.areAllFireworksComplete()) {
-			this.transitionToTerminalState('won', 'all_fireworks_completed');
-		}
-
-		if (!HanabiGame.isTerminalStatus(this.state.status) && !this.anyPlayerHasLegalAction()) {
-			this.transitionToTerminalState('finished', 'no_legal_actions_left');
-		}
-
-		if (
-			!HanabiGame.isTerminalStatus(this.state.status) &&
-			!this.state.settings.endlessMode &&
-			!this.canAnyFireworkAdvance()
-		) {
-			this.transitionToTerminalState('finished', 'no_valid_plays_left');
-		}
-	}
-
-	private finalizeAction(): void {
-		this.finishCurrentTerminalPosition();
-
-		if (!HanabiGame.isTerminalStatus(this.state.status)) {
-			this.advanceTurn();
-		}
-
-		this.state.turn += 1;
-		this.state.ui = createEmptyUiState();
-	}
-
-	private nextLogId(): string {
-		const id = `log-${String(this.state.nextLogId).padStart(4, '0')}`;
-		this.state.nextLogId += 1;
-		return id;
-	}
-
-	private appendHintLog(
-		actor: Player,
-		target: Player,
-		hintType: 'color' | 'number',
-		touchedCardIds: CardId[],
-		suit: Suit | null,
-		number: CardNumber | null,
-		free = false,
-	): void {
-		this.state.logs.push({
-			id: this.nextLogId(),
-			turn: this.state.turn,
-			type: 'hint',
-			actorId: actor.id,
-			actorName: actor.name,
-			targetId: target.id,
-			targetName: target.name,
-			hintType,
-			suit,
-			number,
-			touchedCardIds: [...touchedCardIds],
-			...(free ? { free } : {}),
-		});
-	}
-
-	private appendPlayLog(actor: Player, card: Card, success: boolean, gainedHint: boolean): void {
-		this.state.logs.push({
-			id: this.nextLogId(),
-			turn: this.state.turn,
-			type: 'play',
-			actorId: actor.id,
-			actorName: actor.name,
-			cardId: card.id,
-			suit: card.suit,
-			number: card.number,
-			success,
-			gainedHint,
-			fuseTokensUsed: this.state.fuseTokensUsed,
-		});
-	}
-
-	private appendDiscardLog(actor: Player, card: Card, gainedHint: boolean): void {
-		this.state.logs.push({
-			id: this.nextLogId(),
-			turn: this.state.turn,
-			type: 'discard',
-			actorId: actor.id,
-			actorName: actor.name,
-			cardId: card.id,
-			suit: card.suit,
-			number: card.number,
-			gainedHint,
-		});
-	}
-
-	private appendBonusLog({
-		actorId,
-		actorName,
-		effect,
-		card = null,
-		target = null,
-		gainedHint = false,
-		recoveredFuse = false,
-		skipped = false,
-	}: {
-		actorId: PlayerId;
-		actorName: string;
-		effect: FlamboyantBonus;
-		card?: Card | null;
-		target?: Player | null;
-		gainedHint?: boolean;
-		recoveredFuse?: boolean;
-		skipped?: boolean;
-	}): void {
-		this.state.logs.push({
-			id: this.nextLogId(),
-			turn: this.state.turn,
-			type: 'bonus',
-			actorId,
-			actorName,
-			effect,
-			cardId: card?.id ?? null,
-			suit: card?.suit ?? null,
-			number: card?.number ?? null,
-			targetId: target?.id ?? null,
-			targetName: target?.name ?? null,
-			gainedHint,
-			recoveredFuse,
-			skipped,
-		});
-	}
-
-	private appendStatusLog(status: TerminalGameStatus, reason: EndReason): void {
-		this.state.logs.push({
-			id: this.nextLogId(),
-			turn: this.state.turn,
-			type: 'status',
-			status,
-			reason,
-			score: this.getScore(),
-		});
 	}
 
 	private static normalizeRestoredState(state: HanabiState): HanabiState {
@@ -1690,13 +1130,11 @@ export class HanabiGame {
 			cloned.pendingBonus.sourceNumber ??= null;
 		}
 
-		if (cloned.status === 'last_round') {
-			cloned.status = 'active';
-			cloned.lastRound = null;
-		} else {
-			cloned.lastRound = null;
-		}
-
+		// Older snapshots saved the prompt alone. A choice always resumes with one draw and one turn end.
+		cloned.effects = cloned.pendingBonus ? [{ t: 'finish' }, { t: 'draw' }, { t: 'choose' }] : [];
+		if (cloned.status === 'last_round') cloned.status = 'active';
+		if (isTerminalStatus(cloned.status)) cloned.turn = cloned.logs.at(-1)?.turn ?? cloned.turn;
+		cloned.lastRound = null;
 		return cloned;
 	}
 }

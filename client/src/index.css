@@ -4689,6 +4689,10 @@ body {
 	gap: 0.52rem;
 }
 
+.endgame-result {
+	font-size: 1.5rem;
+	font-weight: 900;
+}
 .endgame-score-value {
 	color: #0e1740;
 	font-size: clamp(2.75rem, 14vw, 4.35rem);

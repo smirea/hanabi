@@ -1,11 +1,14 @@
 import { animate } from 'motion';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { CardId, HanabiPerspectiveState, HanabiState, PlayerId, Suit } from '../../../game';
+import {
+	isTerminalStatus,
+	type CardId,
+	type HanabiPerspectiveState,
+	type HanabiState,
+	type PlayerId,
+	type Suit,
+} from '../../../game';
 import { suitBadgeForeground, suitColors } from '../../../utils/constants';
-
-function isTerminalStatus(status: HanabiPerspectiveState['status']): boolean {
-	return status === 'won' || status === 'lost' || status === 'finished';
-}
 
 export function useGameAnimations({
 	activeGameState,
@@ -691,16 +694,14 @@ export function useGameAnimations({
 			return;
 		}
 
-		if (activeGameState.turn - previous.turn !== 1) {
-			return;
-		}
-
+		// Bonus choices and game-ending plays can add logs without advancing the turn.
 		const newLogs = activeGameState.logs.slice(previous.logs.length);
-		if (newLogs.length === 0) {
+		if (newLogs.length === 0 || newLogs.some(log => log.turn !== previous.turn)) {
 			return;
 		}
 
-		const actionLog = [...newLogs].reverse().find(log => log.type !== 'status') ?? null;
+		const actionLog =
+			[...newLogs].reverse().find(log => log.type !== 'status' && log.type !== 'bonus') ?? null;
 		if (!actionLog) {
 			return;
 		}

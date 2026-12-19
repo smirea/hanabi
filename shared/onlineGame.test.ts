@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { completedGame } from './history';
 import { HanabiGame, type PlayerId } from './game';
 import {
 	applyOnlineRoomAction,
@@ -184,6 +185,7 @@ test('starting a game gives it a shared game id, and finishing records endedAt o
 	expect(finished.gameState?.status).toBe('lost');
 	expect(finished.gameId).toBe('KQXM:game-1');
 	expect(finished.endedAt).toBe('2026-11-29T12:00:00.000Z');
+	expect(completedGame('KQXM', finished)?.entry.turns).toBe(1);
 });
 
 test('an action that changes nothing answers with the same room, and one that does leaves the room it was given untouched', () => {

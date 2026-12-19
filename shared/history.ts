@@ -1,9 +1,5 @@
-import { scoreHanabiState, type HanabiState } from './game';
+import { isTerminalStatus, scoreHanabiState, type HanabiState } from './game';
 import type { GameHistoryEntry, GameHistoryPlayerStats, OnlineRoomState } from './onlineGame';
-
-export function isTerminalStatus(status: HanabiState['status']): boolean {
-	return status === 'won' || status === 'lost' || status === 'finished';
-}
 
 export function userNameKey(value: string): string {
 	return value.trim().replace(/\s+/g, ' ').toLowerCase();
@@ -16,7 +12,7 @@ export function canonicalPlayerName(value: string): string {
 	return playerNameAliases.get(userNameKey(value)) ?? value;
 }
 
-function playerHistoryStats(game: HanabiState): GameHistoryPlayerStats[] {
+export function playerHistoryStats(game: HanabiState): Map<string, GameHistoryPlayerStats> {
 	const stats = new Map(
 		game.players.map(player => [
 			player.id,
@@ -52,7 +48,7 @@ function playerHistoryStats(game: HanabiState): GameHistoryPlayerStats[] {
 		}
 	}
 
-	return [...stats.values()];
+	return stats;
 }
 
 const ROOM_CODE = /^[A-Z]{4}$/;
@@ -73,7 +69,7 @@ export function completedGame(
 			status: game.status,
 			endedAt: state.endedAt,
 			players: game.players.map(player => canonicalPlayerName(player.name)),
-			playerStats: playerHistoryStats(game),
+			playerStats: [...playerHistoryStats(game).values()],
 			settings: state.settings,
 			turns: game.turn,
 			livesRemaining:
