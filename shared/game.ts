@@ -1,3 +1,5 @@
+import { createRng, nextInt, shuffle, type RngState } from '@stefan.inc/boardgame-engine';
+
 export const SUITS = ['R', 'Y', 'G', 'B', 'W', 'M', 'K'] as const;
 const ALL_SUITS = SUITS;
 export const BASE_SUITS = ['R', 'Y', 'G', 'B', 'W'] as const;
@@ -166,6 +168,7 @@ export interface LastRoundState {
 }
 
 export interface HanabiState {
+	rng: RngState;
 	players: Player[];
 	currentTurnPlayerIndex: number;
 	cards: Record<CardId, Card>;
@@ -333,7 +336,7 @@ export function getCardCopies(
 
 export function scoreHanabiState(state: Pick<HanabiState, 'fireworks' | 'settings'>): number {
 	const rawScore = state.settings.activeSuits.reduce((sum, suit) => {
-		return sum + state.fireworks[suit].length;
+		return suit === 'K' ? sum : sum + state.fireworks[suit].length;
 	}, 0);
 	const blackPenalty = state.settings.activeSuits.includes('K')
 		? CARD_NUMBERS.length - state.fireworks.K.length
@@ -836,7 +839,7 @@ export class HanabiGame {
 	public resolveFlamboyantShuffleDiscard(cardId: CardId): void {
 		const pending = this.getPendingBonusOrThrow('shuffle-discard');
 		const card = this.removeCardFromDiscardOrThrow(cardId);
-		const insertAt = this.getDeterministicDeckInsertIndex(cardId);
+		const insertAt = nextInt(this.state.rng, this.state.drawDeck.length + 1);
 		this.state.drawDeck.splice(insertAt, 0, cardId);
 		this.appendBonusLog({
 			actorId: pending.actorId,
@@ -1048,20 +1051,13 @@ export class HanabiGame {
 		const maxFuseTokens = endlessMode ? 1 : (input?.maxFuseTokens ?? 3);
 		const handSize = playerNames.length <= 3 ? 5 : 4;
 		const activeSuits = getActiveSuits(includeMulticolor, includeBlack);
-		const deckSeed = input?.deck
-			? deepClone(input.deck)
-			: HanabiGame.buildDeck(includeMulticolor, multicolorShortDeck, includeBlack);
-		const shuffledDeck = input?.deck
-			? deckSeed
-			: HanabiGame.shuffleItems(deckSeed, input?.shuffleSeed);
-		const bonusShuffleSeed =
-			input?.shuffleSeed === undefined ? undefined : input.shuffleSeed ^ 0x9e3779b9;
+		const rng = createRng(input?.shuffleSeed ?? crypto.getRandomValues(new Uint32Array(1))[0]);
+		const shuffledDeck =
+			input?.deck ??
+			shuffle(rng, HanabiGame.buildDeck(includeMulticolor, multicolorShortDeck, includeBlack));
 		const bonusTileDeck = includeFlamboyants
-			? input?.bonusTiles
-				? deepClone(input.bonusTiles)
-				: HanabiGame.shuffleItems([...FLAMBOYANT_BONUSES], bonusShuffleSeed)
+			? (input?.bonusTiles?.slice() ?? shuffle(rng, FLAMBOYANT_BONUSES))
 			: [];
-
 		const cards: Record<CardId, Card> = {};
 		const drawDeck: CardId[] = [];
 		for (const [index, seed] of shuffledDeck.entries()) {
@@ -1101,6 +1097,7 @@ export class HanabiGame {
 		const startingPlayerIndex = input?.startingPlayerIndex ?? 0;
 		return {
 			players,
+			rng,
 			currentTurnPlayerIndex: startingPlayerIndex,
 			cards,
 			drawDeck,
@@ -1158,27 +1155,6 @@ export class HanabiGame {
 		}
 
 		return deck;
-	}
-
-	private static shuffleItems<T>(items: T[], seed: number | undefined): T[] {
-		const shuffled = [...items];
-		const random =
-			seed === undefined
-				? Math.random
-				: (() => {
-						let state = seed >>> 0 || 1;
-						return () => {
-							state = (state * 1664525 + 1013904223) >>> 0;
-							return state / 0x100000000;
-						};
-					})();
-
-		for (let index = shuffled.length - 1; index > 0; index -= 1) {
-			const swapIndex = Math.floor(random() * (index + 1));
-			[shuffled[index], shuffled[swapIndex]] = [shuffled[swapIndex], shuffled[index]];
-		}
-
-		return shuffled;
 	}
 
 	private assertTurnCanBePlayed(): void {
@@ -1382,15 +1358,6 @@ export class HanabiGame {
 
 		this.state.discardPile.splice(discardIndex, 1);
 		return this.getCardOrThrow(cardId);
-	}
-
-	private getDeterministicDeckInsertIndex(cardId: CardId): number {
-		let hash = this.state.turn + this.state.nextLogId;
-		for (let index = 0; index < cardId.length; index += 1) {
-			hash = (Math.imul(hash, 31) + cardId.charCodeAt(index)) >>> 0;
-		}
-
-		return hash % (this.state.drawDeck.length + 1);
 	}
 
 	private canCardPlayOnFirework(card: Card): boolean {
@@ -1704,6 +1671,7 @@ export class HanabiGame {
 
 	private static normalizeRestoredState(state: HanabiState): HanabiState {
 		const cloned = deepClone(state);
+		cloned.rng ??= createRng(cloned.drawDeck.join(','));
 		cloned.fireworks.K ??= [];
 		cloned.settings.includeBlack = Boolean(cloned.settings.includeBlack);
 		cloned.settings.includeFlamboyants = Boolean(cloned.settings.includeFlamboyants);

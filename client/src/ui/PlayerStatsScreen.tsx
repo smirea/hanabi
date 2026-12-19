@@ -15,7 +15,7 @@ import { withPersistentSearch } from '../navigation';
 import { playerIdForUser } from '../onlineGame';
 import { storageKeys } from '../utils/constants';
 import { LS } from '../utils/utils';
-import { getScoreFlavor, getScoreMaxFromSettings } from './scoreFlavor';
+import { getScoreFlavor } from './scoreFlavor';
 import { aggregatePlayerStats, type PlayerStatsAggregate } from './playerStats';
 
 type MetricDirection = 'higher' | 'lower';
@@ -441,9 +441,7 @@ export function PlayerStatsScreen({ playerId }: { playerId?: string }) {
 								</div>
 								{players.map(player => {
 									const bestGame = bestScoreGame(player);
-									const bestFlavor = bestGame
-										? getScoreFlavor(bestGame.score, getScoreMaxFromSettings(bestGame.settings))
-										: null;
+									const bestFlavor = bestGame ? getScoreFlavor(bestGame.score) : null;
 
 									return (
 										<button
@@ -628,7 +626,7 @@ function PlayerStatsDetail({
 			<section className='player-stats-recent' data-testid='player-stats-recent'>
 				<h3 className='history-day-title'>recent games</h3>
 				{player.games.slice(0, 8).map(game => {
-					const gameFlavor = getScoreFlavor(game.score, getScoreMaxFromSettings(game.settings));
+					const gameFlavor = getScoreFlavor(game.score);
 					const gameStyle = { '--history-accent': gameFlavor.accent } as CSSProperties;
 
 					return (

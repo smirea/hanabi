@@ -77,21 +77,10 @@ const EXTENDED_SCORE_FLAVORS: Array<ScoreFlavor & { minScore: number }> = [
 	},
 ];
 
-export function getScoreFlavor(score: number, maxScore: number): ScoreFlavor {
-	if (maxScore > 25 || score > 25) {
-		const extendedFlavor = EXTENDED_SCORE_FLAVORS.find(flavor => score >= flavor.minScore);
-		if (extendedFlavor) {
-			return extendedFlavor;
-		}
-	}
-
-	const baseFlavor = BASE_SCORE_FLAVORS.find(flavor => score >= flavor.minScore);
-	return baseFlavor ?? BASE_SCORE_FLAVORS[BASE_SCORE_FLAVORS.length - 1];
-}
-
-export function getScoreMaxFromSettings(settings: {
-	includeMulticolor?: boolean;
-	includeBlack?: boolean;
-}): number {
-	return 25 + (settings.includeMulticolor ? 5 : 0) + (settings.includeBlack ? 5 : 0);
+export function getScoreFlavor(score: number): ScoreFlavor {
+	return (
+		EXTENDED_SCORE_FLAVORS.find(flavor => score >= flavor.minScore) ??
+		BASE_SCORE_FLAVORS.find(flavor => score >= flavor.minScore) ??
+		BASE_SCORE_FLAVORS[BASE_SCORE_FLAVORS.length - 1]
+	);
 }

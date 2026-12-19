@@ -1,3 +1,4 @@
+import { createRng, nextInt, sanitizeLobbyPlayerName, shuffle } from '@stefan.inc/boardgame-engine';
 import {
 	HanabiGame,
 	type CardNumber,
@@ -243,8 +244,7 @@ export function areLobbySettingsEqual(
 }
 
 export function sanitizePlayerName(value: string): string | null {
-	const trimmed = value.trim().replace(/\s+/g, ' ');
-	return trimmed.length === 0 ? null : trimmed.slice(0, MAX_PLAYER_NAME_LENGTH);
+	return sanitizeLobbyPlayerName(value, MAX_PLAYER_NAME_LENGTH) || null;
 }
 
 function getPlayerNameKey(value: string): string {
@@ -383,23 +383,6 @@ function isTerminalGame(state: OnlineRoomState): boolean {
 	return status === 'won' || status === 'lost' || status === 'finished';
 }
 
-function createSeededRandom(seed: number): () => number {
-	let state = seed >>> 0 || 1;
-	return () => {
-		state = (state * 1664525 + 1013904223) >>> 0;
-		return state / 0x100000000;
-	};
-}
-
-function shuffleWithRandom<T>(items: T[], random: () => number): T[] {
-	const shuffled = [...items];
-	for (let index = shuffled.length - 1; index > 0; index -= 1) {
-		const swapIndex = Math.floor(random() * (index + 1));
-		[shuffled[index], shuffled[swapIndex]] = [shuffled[swapIndex], shuffled[index]];
-	}
-	return shuffled;
-}
-
 function maybeStartGame(
 	state: OnlineRoomState,
 	shuffleSeed?: number,
@@ -413,18 +396,19 @@ function maybeStartGame(
 		return false;
 	if (!seated.every(member => member.isReady)) return false;
 
-	const random = shuffleSeed === undefined ? null : createSeededRandom(shuffleSeed);
-	const orderedPlayers = random ? shuffleWithRandom(seated, random) : seated;
-	const startingPlayerIndex = random ? Math.floor(random() * orderedPlayers.length) : 0;
+	const gameId = env?.createGameId?.() ?? crypto.randomUUID();
+	const rng = createRng(shuffleSeed ?? gameId);
+	const orderedPlayers = shuffle(rng, seated);
+	const startingPlayerIndex = nextInt(rng, orderedPlayers.length);
 	const game = new HanabiGame({
 		playerIds: orderedPlayers.map(member => member.id),
 		playerNames: orderedPlayers.map(member => member.name),
 		startingPlayerIndex,
-		shuffleSeed,
+		shuffleSeed: rng.state,
 		...state.settings,
 	});
 	state.phase = 'playing';
-	state.gameId = env?.createGameId?.() ?? crypto.randomUUID();
+	state.gameId = gameId;
 	state.endedAt = null;
 	state.gameState = game.getSnapshot();
 	state.readyPlayerIds = [];
@@ -561,6 +545,7 @@ export function applyOnlineRoomAction(
 			if (
 				state.phase !== 'playing' ||
 				!state.gameState ||
+				action.action?.actorId !== action.actorId ||
 				state.spectatorIds.includes(action.actorId)
 			)
 				return false;
@@ -588,8 +573,7 @@ export function reduceOnlineRoomActions(
 ): OnlineRoomState {
 	const state = createInitialOnlineRoomState();
 	for (const action of actions) {
-		applyOnlineRoomAction(state, action, env);
-		state.v += 1;
+		if (applyOnlineRoomAction(state, action, env)) state.v += 1;
 	}
 	return state;
 }

@@ -1,3 +1,4 @@
+import { createRng, nextFloat } from '@stefan.inc/boardgame-engine';
 import { ArrowsClockwise, Fire, LightbulbFilament } from '@phosphor-icons/react';
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { flushSync } from 'react-dom';
@@ -14,25 +15,6 @@ import { suitColors } from '../../../utils/constants';
 import { CardView } from '../components/CardView';
 import { PegPips, getPegPipStates } from '../components/PegPips';
 import { getLogBadge, renderLogMessage } from '../utils/logFormatting';
-
-function hashSeed(input: string): number {
-	let hash = 5381;
-	for (let index = 0; index < input.length; index += 1) {
-		hash = ((hash << 5) + hash) ^ input.charCodeAt(index);
-	}
-	return hash >>> 0;
-}
-
-function mulberry32(seed: number): () => number {
-	let value = seed >>> 0;
-	return () => {
-		value = (value + 0x6d2b79f5) >>> 0;
-		let t = value;
-		t = Math.imul(t ^ (t >>> 15), t | 1);
-		t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-		return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-	};
-}
 
 function ScoreFlavorBadge({
 	flavor,
@@ -102,10 +84,7 @@ export function EndgameOverlay({
 	onVoteForRematch: () => void;
 }) {
 	const title = status === 'won' ? 'You win' : status === 'lost' ? 'You lost' : 'Game over';
-	const maxScore = perspective.activeSuits.reduce((total, suit) => {
-		return total + getFireworkCardNumbers(suit).length;
-	}, 0);
-	const scoreFlavor = getScoreFlavor(score, maxScore);
+	const scoreFlavor = getScoreFlavor(score);
 	const [scoreRevealState, setScoreRevealState] = useState<'visible' | 'exiting' | 'hidden'>(
 		reduceMotion ? 'hidden' : 'visible',
 	);
@@ -127,17 +106,17 @@ export function EndgameOverlay({
 			return [];
 		}
 
-		const rand = mulberry32(hashSeed(seedKey));
+		const rng = createRng(seedKey + ':confetti');
 		const count = 78;
 		return Array.from({ length: count }, (_, index) => ({
 			key: `confetti-${index}`,
-			left: rand() * 100,
-			delay: rand() * 2.2,
-			duration: 3.2 + rand() * 3.8,
-			drift: (rand() - 0.5) * 220,
-			hue: Math.floor(rand() * 360),
-			size: 6 + rand() * 8,
-			radius: 1 + rand() * 6,
+			left: nextFloat(rng) * 100,
+			delay: nextFloat(rng) * 2.2,
+			duration: 3.2 + nextFloat(rng) * 3.8,
+			drift: (nextFloat(rng) - 0.5) * 220,
+			hue: Math.floor(nextFloat(rng) * 360),
+			size: 6 + nextFloat(rng) * 8,
+			radius: 1 + nextFloat(rng) * 6,
 		}));
 	}, [outcome, reduceMotion, seedKey]);
 
@@ -146,16 +125,16 @@ export function EndgameOverlay({
 			return [];
 		}
 
-		const rand = mulberry32(hashSeed(seedKey) ^ 0x9e3779b9);
+		const rng = createRng(seedKey + ':intro');
 		const count = 110;
 		return Array.from({ length: count }, (_, index) => ({
 			key: `rain-intro-${index}`,
-			left: rand() * 100,
-			delay: rand() * 0.4,
-			duration: 0.55 + rand() * 0.55,
-			height: 22 + rand() * 44,
-			opacity: 0.32 + rand() * 0.42,
-			drift: (rand() - 0.5) * 30,
+			left: nextFloat(rng) * 100,
+			delay: nextFloat(rng) * 0.4,
+			duration: 0.55 + nextFloat(rng) * 0.55,
+			height: 22 + nextFloat(rng) * 44,
+			opacity: 0.32 + nextFloat(rng) * 0.42,
+			drift: (nextFloat(rng) - 0.5) * 30,
 		}));
 	}, [outcome, reduceMotion, seedKey]);
 
@@ -164,16 +143,16 @@ export function EndgameOverlay({
 			return [];
 		}
 
-		const rand = mulberry32(hashSeed(seedKey) ^ 0xb7e15162);
+		const rng = createRng(seedKey + ':loop');
 		const count = 56;
 		return Array.from({ length: count }, (_, index) => ({
 			key: `rain-loop-${index}`,
-			left: rand() * 100,
-			delay: rand() * 1.2,
-			duration: 0.92 + rand() * 0.82,
-			height: 22 + rand() * 38,
-			opacity: 0.16 + rand() * 0.22,
-			drift: (rand() - 0.5) * 20,
+			left: nextFloat(rng) * 100,
+			delay: nextFloat(rng) * 1.2,
+			duration: 0.92 + nextFloat(rng) * 0.82,
+			height: 22 + nextFloat(rng) * 38,
+			opacity: 0.16 + nextFloat(rng) * 0.22,
+			drift: (nextFloat(rng) - 0.5) * 20,
 		}));
 	}, [outcome, reduceMotion, seedKey]);
 	const visibleOtherHandCounts = useMemo(() => {

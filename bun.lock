@@ -6,7 +6,8 @@
       "name": "hanabi",
       "dependencies": {
         "@phosphor-icons/react": "^2.1.10",
-        "@stefan.inc/game-networking": "^0.4.0",
+        "@stefan.inc/boardgame-engine": "^0.6.4",
+        "@stefan.inc/game-networking": "^0.6.0",
         "@stefan.inc/local-storage": "^0.1.0",
         "@tanstack/react-router": "^1.159.5",
         "@vitejs/plugin-react": "^6.0.1",
@@ -342,7 +343,9 @@
 
     "@speed-highlight/core": ["@speed-highlight/core@1.2.24", "", {}, "sha512-qeW2e1l78afw8VhRPfPQ1Gjj+KU5XFQ/OFV5ti6eTa9bruO7mJyZtA4vw0ofqmA3tKCkROE9xLk3VZoeRc98nw=="],
 
-    "@stefan.inc/game-networking": ["@stefan.inc/game-networking@0.4.0", "", {}, "sha512-2CEbbyk8xLw+vy7jTtaDjlTNt/8FAJastBkP0upjblfl8k5jPWbtwVWrqACYeYSzpV2X5mREuGjKVla3q6fr2A=="],
+    "@stefan.inc/boardgame-engine": ["@stefan.inc/boardgame-engine@0.6.4", "", { "dependencies": { "immer": "^11.2.10" }, "peerDependencies": { "@stefan.inc/feedback-engine": ">=1.12.0", "@stefan.inc/game-networking": ">=0.5.0", "@threlte/core": ">=8.0.0", "@threlte/extras": ">=9.0.0", "svelte": ">=5.29.0", "three": ">=0.170.0" }, "optionalPeers": ["@stefan.inc/feedback-engine", "@stefan.inc/game-networking", "@threlte/core", "@threlte/extras", "svelte", "three"] }, "sha512-dYOv/aeJb7EKA7eqEZufkgzd1LFSdIuUbobXCBDfeS071m7lBx/5DVlwa96E0uAoErEOMe9uXfqo/1kcKd+e2A=="],
+
+    "@stefan.inc/game-networking": ["@stefan.inc/game-networking@0.6.0", "", {}, "sha512-qL7zLkO8JaQI1QkHspdBNNgObgX/bkfGRCqPY0w3GugIAklODrHToWch5OPS4WWHQD2wELXbbWEXxwnNATCB1A=="],
 
     "@stefan.inc/local-storage": ["@stefan.inc/local-storage@0.1.0", "", { "peerDependencies": { "react": ">=18.0.0", "svelte": ">=5.7.0" }, "optionalPeers": ["react", "svelte"] }, "sha512-NZbj6torJ+PwbDYjLJY+LmeYadYGu53LFvBgPhmfmvNgdLxNcRDb3rMOhjit97dBdihvC4nVc6K9SoFm23ilaA=="],
 
@@ -521,6 +524,8 @@
     "html2canvas": ["html2canvas@1.4.1", "", { "dependencies": { "css-line-break": "^2.1.0", "text-segmentation": "^1.0.3" } }, "sha512-fPU6BHNpsyIhr8yyMpTLLxAbkaK8ArIBcmZIRiBLiDhjeqvXolaEmDGmELFuX9I4xDcaKKcJl+TKZLqruBbmWA=="],
 
     "humanize-ms": ["humanize-ms@1.2.1", "", { "dependencies": { "ms": "^2.0.0" } }, "sha512-Fl70vYtsAFb/C06PTS9dZBo7ihau+Tu/DNCk/OyHhea07S+aeMWpFFkUaXRa8fI+ScZbEI8dfSxwY7gxZ9SAVQ=="],
+
+    "immer": ["immer@11.2.15", "", {}, "sha512-KbRz5Jw/RH4d3OYZrRLqoSLS6E7/8HP2MN31oxO9ZnLaWgEEHIyR7cByB+JbfTCrir4m3CYsP079x5FVYMN7ug=="],
 
     "is-binary-path": ["is-binary-path@2.1.0", "", { "dependencies": { "binary-extensions": "^2.0.0" } }, "sha512-ZMERYes6pDydyuGidse7OsHxtbI7WVeUEozgR/g7rd0xUimYNlvZRE/K2MgZTjWy725IfelLeVcEM97mmtRGXw=="],
 

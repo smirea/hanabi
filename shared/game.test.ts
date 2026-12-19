@@ -488,7 +488,7 @@ test('color hints never touch black cards, and black cannot be called', () => {
 	}
 });
 
-test('a perfect game with black and multicolor scores 35', () => {
+test('a perfect game with black and multicolor scores 30', () => {
 	const game = new HanabiGame({
 		playerNames: ['A', 'B'],
 		includeMulticolor: true,
@@ -506,7 +506,9 @@ test('a perfect game with black and multicolor scores 35', () => {
 		}
 	}
 
-	expect(game.getScore()).toBe(35);
+	expect(game.getScore()).toBe(30);
+	game.state.fireworks.K.pop();
+	expect(game.getScore()).toBe(29);
 });
 
 test('5 flamboyants: completing a normal firework resolves a bonus tile instead of the normal hint bonus', () => {

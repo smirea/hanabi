@@ -206,3 +206,26 @@ test('an action that changes nothing answers with the same room, and one that do
 		joined,
 	);
 });
+
+test('a member cannot submit a move in the current player’s name', () => {
+	const state = reduceOnlineRoomActions(TWO_PLAYERS_READY);
+	const game = state.gameState!;
+	const actor = game.players[game.currentTurnPlayerIndex];
+	const other = game.players.find(player => player.id !== actor.id)!;
+	const move = {
+		type: 'game-action',
+		actorId: other.id,
+		action: { type: 'discard', actorId: actor.id, cardId: actor.cards[0] },
+	} as const;
+	expect(nextOnlineRoomState(state, move)).toBe(state);
+	expect(reduceOnlineRoomActions([...TWO_PLAYERS_READY, move]).v).toBe(state.v);
+});
+
+test('a shared game id seeds the whole deal when no explicit seed is supplied', () => {
+	const actions = [
+		...TWO_PLAYERS_READY.slice(0, 3),
+		{ type: 'set-ready', actorId: 'player:2', ready: true } as const,
+	];
+	const env = { createGameId: () => 'KQXM:game-2' };
+	expect(reduceOnlineRoomActions(actions, env)).toEqual(reduceOnlineRoomActions(actions, env));
+});

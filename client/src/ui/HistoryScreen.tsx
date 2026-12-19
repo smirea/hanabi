@@ -3,7 +3,7 @@ import { useNavigate } from '@tanstack/react-router';
 import type { CSSProperties } from 'react';
 import { useGameHistory } from '../hooks/useGameServer';
 import { withPersistentSearch } from '../navigation';
-import { getScoreFlavor, getScoreMaxFromSettings } from './scoreFlavor';
+import { getScoreFlavor } from './scoreFlavor';
 import type { GameHistoryEntry, LobbySettings } from '../utils/types';
 
 function formatDay(value: string): string {
@@ -95,10 +95,7 @@ export function HistoryScreen() {
 									<h2 className='history-day-title'>{group.label}</h2>
 									<div className='history-day-list'>
 										{group.games.map(game => {
-											const flavor = getScoreFlavor(
-												game.score,
-												getScoreMaxFromSettings(game.settings),
-											);
+											const flavor = getScoreFlavor(game.score);
 											const rowStyle = { '--history-accent': flavor.accent } as CSSProperties;
 
 											return (
