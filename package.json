@@ -19,9 +19,9 @@
 	},
 	"dependencies": {
 		"@phosphor-icons/react": "^2.1.10",
-		"@stefan.inc/boardgame-engine": "^0.6.4",
-		"@stefan.inc/game-networking": "^0.6.0",
-		"@stefan.inc/local-storage": "^0.1.0",
+		"@stefan.inc/boardgame-engine": "^0.6.5",
+		"@stefan.inc/game-networking": "^0.6.1",
+		"@stefan.inc/local-storage": "^0.1.1",
 		"@tanstack/react-router": "^1.159.5",
 		"@vitejs/plugin-react": "^6.0.1",
 		"concurrently": "^9.2.1",
