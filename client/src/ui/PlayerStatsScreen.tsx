@@ -16,7 +16,7 @@ import { playerIdForUser } from '../onlineGame';
 import { storageKeys } from '../utils/constants';
 import { LS } from '../utils/utils';
 import { getScoreFlavor } from './scoreFlavor';
-import { aggregatePlayerStats, type PlayerStatsAggregate } from './playerStats';
+import { aggregatePlayerStats, average, type PlayerStatsAggregate } from './playerStats';
 
 type MetricDirection = 'higher' | 'lower';
 type ComparisonKind = 'best' | 'top' | 'up' | 'neutral' | 'down' | 'bottom' | 'worst';
@@ -48,11 +48,6 @@ function formatNumber(value: number): string {
 function formatPercent(value: number): string {
 	if (!Number.isFinite(value)) return '0%';
 	return `${Math.round(value * 100)}%`;
-}
-
-function average(values: number[]): number {
-	if (values.length === 0) return 0;
-	return values.reduce((sum, value) => sum + value, 0) / values.length;
 }
 
 function formatDate(value: string): string {
@@ -127,6 +122,10 @@ function comparisonNote(kind: ComparisonKind): string {
 	}
 }
 
+function comparison(kind: ComparisonKind): MetricComparison {
+	return { kind, label: comparisonLabel(kind), note: comparisonNote(kind) };
+}
+
 function comparisonTooltip(comparison: MetricComparison | null): string | undefined {
 	if (!comparison || comparison.kind === 'neutral') return undefined;
 	return comparison.note;
@@ -150,11 +149,7 @@ function metricComparison({
 
 	const allEqual = finiteValues.every(nextValue => nextValue === finiteValues[0]);
 	if (allEqual) {
-		return {
-			kind: 'neutral',
-			label: comparisonLabel('neutral'),
-			note: comparisonNote('neutral'),
-		};
+		return comparison('neutral');
 	}
 
 	const best = bestMetricValue(finiteValues, direction);
@@ -170,58 +165,30 @@ function metricComparison({
 	const betterPercent = Math.round((betterThan / denominator) * 100);
 	const worsePercent = Math.round((worseThan / denominator) * 100);
 	if (value === best) {
-		return {
-			kind: 'best',
-			label: comparisonLabel('best'),
-			note: comparisonNote('best'),
-		};
+		return comparison('best');
 	}
 
 	if (value === worst) {
-		return {
-			kind: 'worst',
-			label: 'Worst',
-			note: comparisonNote('worst'),
-		};
+		return comparison('worst');
 	}
 
 	if (betterPercent >= 75) {
-		return {
-			kind: 'top',
-			label: comparisonLabel('top'),
-			note: comparisonNote('top'),
-		};
+		return comparison('top');
 	}
 
 	if (betterPercent >= 55) {
-		return {
-			kind: 'up',
-			label: comparisonLabel('up'),
-			note: comparisonNote('up'),
-		};
+		return comparison('up');
 	}
 
 	if (worsePercent >= 75) {
-		return {
-			kind: 'bottom',
-			label: comparisonLabel('bottom'),
-			note: comparisonNote('bottom'),
-		};
+		return comparison('bottom');
 	}
 
 	if (worsePercent >= 45) {
-		return {
-			kind: 'down',
-			label: comparisonLabel('down'),
-			note: comparisonNote('down'),
-		};
+		return comparison('down');
 	}
 
-	return {
-		kind: 'neutral',
-		label: comparisonLabel('neutral'),
-		note: comparisonNote('neutral'),
-	};
+	return comparison('neutral');
 }
 
 function otherPlayersLabel(

@@ -7,6 +7,7 @@ import {
 	type HanabiState,
 	type PlayerId as GamePlayerId,
 } from './game';
+import { userNameKey } from './history';
 
 export const ROOM_CODE_LENGTH = 4;
 export const MAX_PLAYER_NAME_LENGTH = 24;
@@ -225,18 +226,14 @@ export function sanitizePlayerName(value: string): string | null {
 	return sanitizeLobbyPlayerName(value, MAX_PLAYER_NAME_LENGTH) || null;
 }
 
-function getPlayerNameKey(value: string): string {
-	return value.trim().replace(/\s+/g, ' ').toLowerCase();
-}
-
 function disambiguatePlayerName(baseName: string, used: Set<string>): string {
-	const key = getPlayerNameKey(baseName);
+	const key = userNameKey(baseName);
 	if (!used.has(key)) return baseName;
 
 	for (let suffix = 2; suffix < 100; suffix++) {
 		const suffixText = ` ${suffix}`;
 		const candidate = `${baseName.slice(0, Math.max(1, MAX_PLAYER_NAME_LENGTH - suffixText.length)).trimEnd()}${suffixText}`;
-		if (!used.has(getPlayerNameKey(candidate))) return candidate;
+		if (!used.has(userNameKey(candidate))) return candidate;
 	}
 
 	return `${baseName.slice(0, MAX_PLAYER_NAME_LENGTH - 1).trimEnd()}*`;
@@ -271,7 +268,7 @@ export function buildRoomMembers(
 			const baseName =
 				sanitizePlayerName(member.name) ?? `Player ${String(i + 1).padStart(2, '0')}`;
 			const name = disambiguatePlayerName(baseName, used);
-			used.add(getPlayerNameKey(name));
+			used.add(userNameKey(name));
 			return {
 				...member,
 				name,
@@ -423,7 +420,6 @@ export function applyOnlineRoomAction(
 		case 'leave': {
 			state.members = state.members.filter(member => member.id !== action.actorId);
 			state.spectatorIds = state.spectatorIds.filter(id => id !== action.actorId);
-			state.readyPlayerIds = state.readyPlayerIds.filter(id => id !== action.actorId);
 			clearLobbyConsensus(state);
 			return true;
 		}

@@ -94,7 +94,6 @@ export function LobbyScreen({
 		label: 'Extra suit (M)',
 		subtitle: 'Adds a 5-card multicolor suit (M); color hints use base suits only.',
 		isOn: settings.includeMulticolor,
-		value: settings.includeMulticolor ? 'On' : 'Off',
 		disabled: false,
 		onClick: () => {
 			const nextIncludeMulticolor = !settings.includeMulticolor;
@@ -110,7 +109,6 @@ export function LobbyScreen({
 		label: 'Sudden Death',
 		subtitle: 'One life only; perfection or bust.',
 		isOn: settings.endlessMode,
-		value: settings.endlessMode ? 'On' : 'Off',
 		disabled: false,
 		onClick: () => onUpdateSettings({ endlessMode: !settings.endlessMode }),
 	} as const;
@@ -119,7 +117,6 @@ export function LobbyScreen({
 		label: 'Black Powder',
 		subtitle: 'Adds colorless black cards built in reverse: 5 to 1.',
 		isOn: settings.includeBlack,
-		value: settings.includeBlack ? 'On' : 'Off',
 		disabled: false,
 		onClick: () => onUpdateSettings({ includeBlack: !settings.includeBlack }),
 	} as const;
@@ -128,7 +125,6 @@ export function LobbyScreen({
 		label: '5 Flamboyants',
 		subtitle: 'Playing a 5 reveals a one-use bonus tile.',
 		isOn: settings.includeFlamboyants,
-		value: settings.includeFlamboyants ? 'On' : 'Off',
 		disabled: false,
 		onClick: () => onUpdateSettings({ includeFlamboyants: !settings.includeFlamboyants }),
 	} as const;
@@ -245,7 +241,7 @@ export function LobbyScreen({
 											<span className='lobby-setting-label'>{row.label}</span>
 											<span className='lobby-setting-subtitle'>{row.subtitle}</span>
 										</span>
-										<span className='lobby-setting-value'>{row.value}</span>
+										<span className='lobby-setting-value'>{row.isOn ? 'On' : 'Off'}</span>
 									</button>
 								))}
 							</div>
@@ -261,7 +257,7 @@ export function LobbyScreen({
 											<span className='lobby-setting-label'>{row.label}</span>
 											<span className='lobby-setting-subtitle'>{row.subtitle}</span>
 										</span>
-										<span className='lobby-setting-value'>{row.value}</span>
+										<span className='lobby-setting-value'>{row.isOn ? 'On' : 'Off'}</span>
 									</div>
 								))}
 							</div>

@@ -194,7 +194,7 @@ export async function leaveRoomForStoredUser(roomCode: string): Promise<void> {
 	session.close();
 }
 
-async function readJson<T>(response: Response): Promise<T> {
+export async function readJson<T>(response: Response): Promise<T> {
 	const payload = (await response.json()) as T | { error: string };
 	if (!response.ok) {
 		const message =

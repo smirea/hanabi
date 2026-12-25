@@ -150,8 +150,6 @@ export function CardView({
 			data-card-id={card.id}
 			ref={onNode}
 			disabled={isDisabled}
-			aria-disabled={isDisabled}
-			aria-pressed={false}
 		>
 			{resolutionFold && (
 				<CardResolutionFold
@@ -204,9 +202,9 @@ export function CardView({
 						</span>
 					</span>
 				)}
-				{knownColor && knownNumber && !ambiguousMulticolorHint && (
+				{knownColor && !ambiguousMulticolorHint && (
 					<span
-						className='badge combined'
+						className={`badge ${knownNumber ? 'combined' : 'color'}`}
 						style={
 							{
 								'--badge-color': suitColors[knownColor],
@@ -218,21 +216,7 @@ export function CardView({
 						{knownNumber}
 					</span>
 				)}
-				{knownColor && !knownNumber && !ambiguousMulticolorHint && (
-					<span
-						className='badge color'
-						style={
-							{
-								'--badge-color': suitColors[knownColor],
-								'--badge-fg': suitBadgeForeground[knownColor],
-							} as CSSProperties
-						}
-					>
-						<SuitSymbol suit={knownColor} size={12} className='badge-icon' />
-					</span>
-				)}
-				{!knownColor && knownNumber && <span className='badge number'>{knownNumber}</span>}
-				{knownColor && knownNumber && ambiguousMulticolorHint && (
+				{knownNumber && (!knownColor || ambiguousMulticolorHint) && (
 					<span className='badge number'>{knownNumber}</span>
 				)}
 			</div>

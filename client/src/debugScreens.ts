@@ -230,6 +230,16 @@ function createWinState(): HanabiState {
 	state.currentTurnPlayerIndex = 0;
 
 	const score = HanabiGame.fromState(state).getScore();
+	const samples = sampleCardsBySuitNumber(state);
+
+	state.logs = buildMockLogs({ status: 'won', score, cardSamplesBySuitNumber: samples });
+	state.nextLogId = state.logs.length + 1;
+	state.turn = 7;
+
+	return HanabiGame.fromState(state).getSnapshot();
+}
+
+function sampleCardsBySuitNumber(state: HanabiState): Partial<Record<string, CardId>> {
 	const samples: Partial<Record<string, CardId>> = {};
 	for (const suit of BASE_SUITS) {
 		for (const number of CARD_NUMBERS) {
@@ -241,12 +251,7 @@ function createWinState(): HanabiState {
 			}
 		}
 	}
-
-	state.logs = buildMockLogs({ status: 'won', score, cardSamplesBySuitNumber: samples });
-	state.nextLogId = state.logs.length + 1;
-	state.turn = 7;
-
-	return HanabiGame.fromState(state).getSnapshot();
+	return samples;
 }
 
 function createLoseState(): HanabiState {
@@ -262,17 +267,7 @@ function createLoseState(): HanabiState {
 	state.currentTurnPlayerIndex = 0;
 
 	const score = HanabiGame.fromState(state).getScore();
-	const samples: Partial<Record<string, CardId>> = {};
-	for (const suit of BASE_SUITS) {
-		for (const number of CARD_NUMBERS) {
-			const found = Object.entries(state.cards).find(
-				([, card]) => card.suit === suit && card.number === number,
-			)?.[0];
-			if (found) {
-				samples[`${suit}${number}`] = found;
-			}
-		}
-	}
+	const samples = sampleCardsBySuitNumber(state);
 
 	state.logs = buildMockLogs({ status: 'lost', score, cardSamplesBySuitNumber: samples });
 	state.nextLogId = state.logs.length + 1;

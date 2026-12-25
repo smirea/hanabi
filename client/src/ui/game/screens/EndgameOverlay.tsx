@@ -7,13 +7,10 @@ import {
 	type HanabiPerspectiveState,
 	type PerspectiveCard,
 	type PlayerId,
-	getFireworkCardNumbers,
-	isFireworkCardPlayed,
 } from '../../../game';
 import { getScoreFlavor, type ScoreFlavor } from '../../scoreFlavor';
-import { suitColors } from '../../../utils/constants';
 import { CardView } from '../components/CardView';
-import { PegPips, getPegPipStates } from '../components/PegPips';
+import { Fireworks } from '../components/Fireworks';
 import { getLogBadge, renderLogMessage } from '../utils/logFormatting';
 
 function ScoreFlavorBadge({
@@ -48,6 +45,7 @@ export function EndgameOverlay({
 	score,
 	perspective,
 	discardCounts,
+	visibleOtherHandCounts,
 	finalHands,
 	handSize,
 	players,
@@ -68,6 +66,7 @@ export function EndgameOverlay({
 	score: number;
 	perspective: HanabiPerspectiveState;
 	discardCounts: Map<string, number>;
+	visibleOtherHandCounts: Map<string, number>;
 	finalHands: Array<{ id: PlayerId; name: string; cards: PerspectiveCard[] }>;
 	handSize: number;
 	players: Array<{ id: PlayerId; name: string }>;
@@ -157,25 +156,6 @@ export function EndgameOverlay({
 			drift: (nextFloat(rng) - 0.5) * 20,
 		}));
 	}, [outcome, reduceMotion, seedKey]);
-	const visibleOtherHandCounts = useMemo(() => {
-		const counts = new Map<string, number>();
-		for (const player of perspective.players) {
-			if (player.isViewer) {
-				continue;
-			}
-
-			for (const card of player.cards) {
-				if (card.suit === null || card.number === null) {
-					continue;
-				}
-
-				const key = `${card.suit}-${card.number}`;
-				counts.set(key, (counts.get(key) ?? 0) + 1);
-			}
-		}
-
-		return counts;
-	}, [perspective.players]);
 	const finalHandSlotCount = Math.max(1, handSize, ...finalHands.map(hand => hand.cards.length));
 	const isCompactFireworks = perspective.activeSuits.length >= 6;
 	const fireworksClassName = `fireworks endgame-fireworks${isCompactFireworks ? ' compact' : ''}`;
@@ -254,10 +234,13 @@ export function EndgameOverlay({
 					</div>
 				)}
 
-				{outcome === 'lose' && (
-					<>
-						<div className='endgame-rain intro'>
-							{rainIntroDrops.map(drop => (
+				{outcome === 'lose' &&
+					[
+						{ layer: 'intro', drops: rainIntroDrops },
+						{ layer: 'loop', drops: rainLoopDrops },
+					].map(({ layer, drops }) => (
+						<div key={layer} className={`endgame-rain ${layer}`}>
+							{drops.map(drop => (
 								<span
 									key={drop.key}
 									className='endgame-rain-drop'
@@ -274,26 +257,7 @@ export function EndgameOverlay({
 								/>
 							))}
 						</div>
-						<div className='endgame-rain loop'>
-							{rainLoopDrops.map(drop => (
-								<span
-									key={drop.key}
-									className='endgame-rain-drop'
-									style={
-										{
-											'--x': `${drop.left}%`,
-											'--delay': `${drop.delay}s`,
-											'--dur': `${drop.duration}s`,
-											'--h': `${drop.height}px`,
-											'--o': String(drop.opacity),
-											'--drift': `${drop.drift}px`,
-										} as CSSProperties
-									}
-								/>
-							))}
-						</div>
-					</>
-				)}
+					))}
 			</div>
 
 			{scoreRevealState !== 'hidden' && (
@@ -372,60 +336,16 @@ export function EndgameOverlay({
 				</header>
 
 				<section className='endgame-board' data-testid='endgame-board'>
-					<section
+					<Fireworks
+						testPrefix='endgame-'
 						className={fireworksClassName}
-						style={{ '--suit-count': String(perspective.activeSuits.length) } as CSSProperties}
-						data-testid='endgame-fireworks-grid'
-					>
-						{perspective.activeSuits.map(suit => {
-							const height = perspective.fireworksHeights[suit];
-							return (
-								<div
-									key={suit}
-									className='tower'
-									style={{ '--suit': suitColors[suit] } as CSSProperties}
-									data-testid={`endgame-tower-${suit}`}
-								>
-									<div className='tower-stack'>
-										{getFireworkCardNumbers(suit).map(num => {
-											const isLit = isFireworkCardPlayed(suit, num, height);
-											const remaining = perspective.knownRemainingCounts[suit][num];
-											const knownUnavailable = perspective.knownUnavailableCounts[suit][num];
-											const cardKey = `${suit}-${num}`;
-											const totalCopies = remaining + knownUnavailable;
-											const discarded = discardCounts.get(cardKey) ?? 0;
-											const visibleInHands = visibleOtherHandCounts.get(cardKey) ?? 0;
-											const played = isLit ? 1 : 0;
-											const pipTotal = remaining + visibleInHands + discarded + played;
-											const blocked = !isLit && discarded >= totalCopies;
-											const pipStates = getPegPipStates(
-												'default',
-												remaining,
-												visibleInHands,
-												discarded,
-												played,
-												pipTotal,
-											);
-											const pipAriaLabel = `${remaining + visibleInHands} available, ${discarded + played} unavailable`;
-
-											return (
-												<div
-													key={num}
-													className={`peg ${isLit ? 'lit' : ''} ${blocked ? 'blocked' : ''}`}
-													data-testid={`endgame-peg-${suit}-${num}`}
-												>
-													<span className='peg-num'>{blocked ? '✕' : num}</span>
-													<span className='peg-pips' aria-label={pipAriaLabel}>
-														<PegPips pipStates={pipStates} />
-													</span>
-												</div>
-											);
-										})}
-									</div>
-								</div>
-							);
-						})}
-					</section>
+						suits={perspective.activeSuits}
+						heights={perspective.fireworksHeights}
+						remainingCounts={perspective.knownRemainingCounts}
+						unavailableCounts={perspective.knownUnavailableCounts}
+						discardCounts={discardCounts}
+						handCounts={visibleOtherHandCounts}
+					/>
 				</section>
 
 				<section className='endgame-panel' data-testid='endgame-panel'>

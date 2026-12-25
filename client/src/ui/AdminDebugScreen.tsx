@@ -19,50 +19,7 @@ import {
 } from '../adminDebugApi';
 import { useRoomDirectory } from '../hooks/useGameServer';
 import { withPersistentSearch } from '../navigation';
-
-function formatDay(value: string): string {
-	const date = new Date(value);
-	if (Number.isNaN(date.getTime())) return value;
-
-	return new Intl.DateTimeFormat(undefined, {
-		weekday: 'long',
-		month: 'long',
-		day: 'numeric',
-	}).format(date);
-}
-
-function formatTime(value: string): string {
-	const date = new Date(value);
-	if (Number.isNaN(date.getTime())) return value;
-
-	return new Intl.DateTimeFormat(undefined, {
-		hour: 'numeric',
-		minute: '2-digit',
-	}).format(date);
-}
-
-function dayKey(value: string): string {
-	const date = new Date(value);
-	if (Number.isNaN(date.getTime())) return value;
-	return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
-}
-
-function groupGamesByDay(games: AdminDebugGame[]) {
-	const groups: Array<{ key: string; label: string; games: AdminDebugGame[] }> = [];
-
-	for (const game of games) {
-		const key = dayKey(game.endedAt);
-		const current = groups[groups.length - 1];
-		if (current?.key === key) {
-			current.games.push(game);
-			continue;
-		}
-
-		groups.push({ key, label: formatDay(game.endedAt), games: [game] });
-	}
-
-	return groups;
-}
+import { formatTime, groupByDay } from './HistoryScreen';
 
 function plural(value: number, label: string): string {
 	return `${value} ${label}${value === 1 ? '' : 's'}`;
@@ -76,7 +33,7 @@ export function AdminDebugScreen() {
 	const [isLoading, setIsLoading] = useState(false);
 	const [busyAction, setBusyAction] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);
-	const gameGroups = useMemo(() => groupGamesByDay(summary?.games ?? []), [summary?.games]);
+	const gameGroups = useMemo(() => groupByDay(summary?.games ?? []), [summary?.games]);
 	const currentHash = typeof window === 'undefined' ? '' : window.location.hash.replace(/^#/, '');
 
 	const reload = useCallback(async () => {

@@ -1,18 +1,14 @@
 import { CardsThree, Fire, LightbulbFilament } from '@phosphor-icons/react';
 import { useMemo, type CSSProperties } from 'react';
 import {
-	CARD_NUMBERS,
 	type HanabiState,
 	type PerspectiveCard,
 	type Suit,
-	getCardCopies,
-	getFireworkCardNumbers,
-	isFireworkCardPlayed,
+	getKnownCardCounts,
 	scoreHanabiState,
 } from '../../../game';
-import { suitColors } from '../../../utils/constants';
 import { CardView } from '../components/CardView';
-import { PegPips, getPegPipStates } from '../components/PegPips';
+import { Fireworks } from '../components/Fireworks';
 import { getLogBadge, renderLogMessage } from '../utils/logFormatting';
 
 export function TvScreen({
@@ -40,59 +36,12 @@ export function TvScreen({
 	const score = scoreHanabiState(gameState);
 	const orderedLogs = [...gameState.logs].reverse();
 
-	const { knownUnavailableCounts, knownRemainingCounts } = useMemo(() => {
-		const createEmptyCounts = (): Record<Suit, Record<number, number>> => {
-			const counts = {} as Record<Suit, Record<number, number>>;
-			for (const suit of activeSuits) {
-				const byNumber: Record<number, number> = {};
-				for (const number of CARD_NUMBERS) {
-					byNumber[number] = 0;
-				}
-				counts[suit] = byNumber;
-			}
-			return counts;
-		};
-
-		const unavailable = createEmptyCounts();
-		for (const cardId of gameState.discardPile) {
-			const card = gameState.cards[cardId];
-			if (!card || !unavailable[card.suit]) {
-				continue;
-			}
-
-			unavailable[card.suit][card.number] = (unavailable[card.suit][card.number] ?? 0) + 1;
-		}
-
-		for (const suit of activeSuits) {
-			for (const cardId of gameState.fireworks[suit]) {
-				const card = gameState.cards[cardId];
-				if (!card || !unavailable[card.suit]) {
-					continue;
-				}
-
-				unavailable[card.suit][card.number] = (unavailable[card.suit][card.number] ?? 0) + 1;
-			}
-		}
-
-		const remaining = createEmptyCounts();
-		for (const suit of activeSuits) {
-			for (const number of CARD_NUMBERS) {
-				const totalCopies = getCardCopies(suit, number, gameState.settings.multicolorShortDeck);
-				remaining[suit][number] = Math.max(0, totalCopies - (unavailable[suit][number] ?? 0));
-			}
-		}
-
-		return {
-			knownUnavailableCounts: unavailable,
-			knownRemainingCounts: remaining,
-		};
-	}, [
-		activeSuits,
-		gameState.cards,
-		gameState.discardPile,
-		gameState.fireworks,
+	const { knownUnavailableCounts, knownRemainingCounts } = getKnownCardCounts(
+		[...gameState.discardPile, ...activeSuits.flatMap(suit => gameState.fireworks[suit])].map(
+			cardId => gameState.cards[cardId],
+		),
 		gameState.settings.multicolorShortDeck,
-	]);
+	);
 
 	const tvPlayers = useMemo(() => {
 		const currentTurnPlayerId = currentTurnPlayer?.id ?? null;
@@ -192,61 +141,19 @@ export function TvScreen({
 					</div>
 				</section>
 
-				<section
+				<Fireworks
+					testPrefix='tv-'
 					className='fireworks tv-fireworks'
-					style={{ '--suit-count': String(activeSuits.length) } as CSSProperties}
-					data-testid='tv-fireworks-grid'
-				>
-					{activeSuits.map(suit => {
-						const height = gameState.fireworks[suit].length;
-						return (
-							<div
-								key={suit}
-								className='tower'
-								style={{ '--suit': suitColors[suit] } as CSSProperties}
-								data-testid={`tv-tower-${suit}`}
-							>
-								<div className='tower-stack'>
-									{getFireworkCardNumbers(suit).map(num => {
-										const isLit = isFireworkCardPlayed(suit, num, height);
-										const remaining = knownRemainingCounts[suit]?.[num] ?? 0;
-										const knownUnavailable = knownUnavailableCounts[suit]?.[num] ?? 0;
-										const cardKey = `${suit}-${num}`;
-										const totalCopies = remaining + knownUnavailable;
-										const discarded = discardCounts.get(cardKey) ?? 0;
-										const played = isLit ? 1 : 0;
-										const pipTotal = remaining + played + discarded;
-										const blocked = !isLit && discarded >= totalCopies;
-										const pipStates = getPegPipStates(
-											'default',
-											remaining,
-											0,
-											discarded,
-											played,
-											pipTotal,
-										);
-
-										return (
-											<div
-												key={num}
-												className={`peg ${isLit ? 'lit' : ''} ${blocked ? 'blocked' : ''}`}
-												data-testid={`tv-peg-${suit}-${num}`}
-											>
-												<span className='peg-num'>{blocked ? '✕' : num}</span>
-												<span
-													className='peg-pips'
-													aria-label={`${remaining} available, ${discarded + played} unavailable`}
-												>
-													<PegPips pipStates={pipStates} />
-												</span>
-											</div>
-										);
-									})}
-								</div>
-							</div>
-						);
-					})}
-				</section>
+					suits={activeSuits}
+					heights={
+						Object.fromEntries(
+							activeSuits.map(suit => [suit, gameState.fireworks[suit].length]),
+						) as Record<Suit, number>
+					}
+					remainingCounts={knownRemainingCounts}
+					unavailableCounts={knownUnavailableCounts}
+					discardCounts={discardCounts}
+				/>
 
 				<section className='tv-players' data-testid='tv-players'>
 					{tvPlayers.map(player => (

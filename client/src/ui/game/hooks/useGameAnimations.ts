@@ -505,6 +505,39 @@ export function useGameAnimations({
 		}
 	}
 
+	function mountGhostAtCard(
+		layer: HTMLElement,
+		fromRect: DOMRect,
+		{ suit, number, shouldFlip }: { suit: Suit; number: number; shouldFlip: boolean },
+	) {
+		const ghost = createGhostCardElement({ suit, number, face: shouldFlip ? 'back' : 'front' });
+		if (!ghost) return null;
+
+		ghost.root.style.left = `${fromRect.left}px`;
+		ghost.root.style.top = `${fromRect.top}px`;
+		ghost.root.style.width = `${fromRect.width}px`;
+		ghost.root.style.height = `${fromRect.height}px`;
+		layer.appendChild(ghost.root);
+		return ghost;
+	}
+
+	async function liftGhost(
+		ghost: { root: HTMLElement; inner: HTMLElement },
+		y: number,
+		shouldFlip: boolean,
+	): Promise<void> {
+		const zoomControls = animate(
+			ghost.root,
+			{ y, scale: 1.1, rotate: -2 },
+			{ duration: 0.34, ease: [0.2, 0.85, 0.2, 1] },
+		);
+		const flipControls = shouldFlip
+			? animate(ghost.inner, { rotateY: [0, 180] }, { duration: 0.34, ease: [0.2, 0.85, 0.2, 1] })
+			: null;
+
+		await Promise.all([zoomControls.finished, flipControls?.finished]);
+	}
+
 	async function animatePlayToPeg({
 		cardId,
 		suit,
@@ -528,33 +561,17 @@ export function useGameAnimations({
 			return;
 		}
 
-		const ghost = createGhostCardElement({ suit, number, face: shouldFlip ? 'back' : 'front' });
+		const ghost = mountGhostAtCard(layer, fromRect, { suit, number, shouldFlip });
 		if (!ghost) {
 			return;
 		}
-
-		ghost.root.style.left = `${fromRect.left}px`;
-		ghost.root.style.top = `${fromRect.top}px`;
-		ghost.root.style.width = `${fromRect.width}px`;
-		ghost.root.style.height = `${fromRect.height}px`;
-
-		layer.appendChild(ghost.root);
 
 		const dx = toRect.left + toRect.width / 2 - (fromRect.left + fromRect.width / 2);
 		const dy = toRect.top + toRect.height / 2 - (fromRect.top + fromRect.height / 2);
 		const scaleTo = Math.max(0.22, Math.min(0.42, toRect.width / fromRect.width));
 
 		try {
-			const zoomControls = animate(
-				ghost.root,
-				{ y: -14, scale: 1.1, rotate: -2 },
-				{ duration: 0.34, ease: [0.2, 0.85, 0.2, 1] },
-			);
-			const flipControls = shouldFlip
-				? animate(ghost.inner, { rotateY: [0, 180] }, { duration: 0.34, ease: [0.2, 0.85, 0.2, 1] })
-				: null;
-
-			await Promise.all([zoomControls.finished, flipControls?.finished]);
+			await liftGhost(ghost, -14, shouldFlip);
 
 			await animate(
 				ghost.root,
@@ -590,30 +607,14 @@ export function useGameAnimations({
 			return;
 		}
 
-		const ghost = createGhostCardElement({ suit, number, face: shouldFlip ? 'back' : 'front' });
+		const ghost = mountGhostAtCard(layer, fromRect, { suit, number, shouldFlip });
 		if (!ghost) {
 			return;
 		}
-
 		ghost.root.classList.add('misplay');
-		ghost.root.style.left = `${fromRect.left}px`;
-		ghost.root.style.top = `${fromRect.top}px`;
-		ghost.root.style.width = `${fromRect.width}px`;
-		ghost.root.style.height = `${fromRect.height}px`;
-
-		layer.appendChild(ghost.root);
 
 		try {
-			const zoomControls = animate(
-				ghost.root,
-				{ y: -14, scale: 1.1, rotate: -2 },
-				{ duration: 0.34, ease: [0.2, 0.85, 0.2, 1] },
-			);
-			const flipControls = shouldFlip
-				? animate(ghost.inner, { rotateY: [0, 180] }, { duration: 0.34, ease: [0.2, 0.85, 0.2, 1] })
-				: null;
-
-			await Promise.all([zoomControls.finished, flipControls?.finished]);
+			await liftGhost(ghost, -14, shouldFlip);
 
 			ghost.root.classList.add('cracked');
 			if (spentFuseIndex !== null) {
@@ -646,29 +647,13 @@ export function useGameAnimations({
 			return;
 		}
 
-		const ghost = createGhostCardElement({ suit, number, face: shouldFlip ? 'back' : 'front' });
+		const ghost = mountGhostAtCard(layer, fromRect, { suit, number, shouldFlip });
 		if (!ghost) {
 			return;
 		}
 
-		ghost.root.style.left = `${fromRect.left}px`;
-		ghost.root.style.top = `${fromRect.top}px`;
-		ghost.root.style.width = `${fromRect.width}px`;
-		ghost.root.style.height = `${fromRect.height}px`;
-
-		layer.appendChild(ghost.root);
-
 		try {
-			const zoomControls = animate(
-				ghost.root,
-				{ y: -12, scale: 1.1, rotate: -2 },
-				{ duration: 0.34, ease: [0.2, 0.85, 0.2, 1] },
-			);
-			const flipControls = shouldFlip
-				? animate(ghost.inner, { rotateY: [0, 180] }, { duration: 0.34, ease: [0.2, 0.85, 0.2, 1] })
-				: null;
-
-			await Promise.all([zoomControls.finished, flipControls?.finished]);
+			await liftGhost(ghost, -12, shouldFlip);
 
 			ghost.root.classList.add('cracked');
 			await animate(

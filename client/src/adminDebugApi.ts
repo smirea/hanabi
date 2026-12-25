@@ -1,3 +1,4 @@
+import { readJson } from './hooks/useGameServer';
 import type { GameHistoryEntry } from './utils/types';
 
 export interface AdminDebugGame extends GameHistoryEntry {
@@ -14,19 +15,6 @@ export interface AdminDebugUser {
 export interface AdminDebugSummary {
 	users: AdminDebugUser[];
 	games: AdminDebugGame[];
-}
-
-async function readJson<T>(response: Response): Promise<T> {
-	const payload = (await response.json()) as T | { error: string };
-	if (!response.ok) {
-		const message =
-			typeof payload === 'object' && payload !== null && 'error' in payload
-				? String(payload.error)
-				: `Admin request failed with ${response.status}`;
-		throw new Error(message);
-	}
-
-	return payload as T;
 }
 
 async function postAdmin<T>(path: string, body: unknown): Promise<T> {

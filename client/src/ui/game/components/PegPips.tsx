@@ -65,10 +65,6 @@ export function PegPips({ pipStates }: PegPipsProps) {
 		.map((state, index) => ({ state, index }))
 		.filter(pip => pip.state !== 'unused');
 
-	if (visible.length === 0) {
-		return null;
-	}
-
 	return (
 		<>
 			{[...visible].reverse().map(pip => (

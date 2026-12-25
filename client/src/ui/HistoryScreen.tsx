@@ -4,9 +4,9 @@ import type { CSSProperties } from 'react';
 import { useGameHistory } from '../hooks/useGameServer';
 import { withPersistentSearch } from '../navigation';
 import { getScoreFlavor } from './scoreFlavor';
-import type { GameHistoryEntry, LobbySettings } from '../utils/types';
+import type { LobbySettings } from '../utils/types';
 
-function formatDay(value: string): string {
+export function formatDay(value: string): string {
 	const date = new Date(value);
 	if (Number.isNaN(date.getTime())) return value;
 
@@ -17,7 +17,7 @@ function formatDay(value: string): string {
 	}).format(date);
 }
 
-function formatTime(value: string): string {
+export function formatTime(value: string): string {
 	const date = new Date(value);
 	if (Number.isNaN(date.getTime())) return value;
 
@@ -33,8 +33,8 @@ function dayKey(value: string): string {
 	return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
 }
 
-function groupByDay(history: GameHistoryEntry[]) {
-	const groups: Array<{ key: string; label: string; games: GameHistoryEntry[] }> = [];
+export function groupByDay<T extends { endedAt: string }>(history: T[]) {
+	const groups: Array<{ key: string; label: string; games: T[] }> = [];
 
 	for (const game of history) {
 		const key = dayKey(game.endedAt);

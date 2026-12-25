@@ -12,12 +12,11 @@ import {
 } from '@stefan.inc/boardgame-engine';
 
 export const SUITS = ['R', 'Y', 'G', 'B', 'W', 'M', 'K'] as const;
-const ALL_SUITS = SUITS;
 export const BASE_SUITS = ['R', 'Y', 'G', 'B', 'W'] as const;
 export const CARD_NUMBERS = [1, 2, 3, 4, 5] as const;
 const BLACK_FIREWORK_NUMBERS = [5, 4, 3, 2, 1] as const;
 
-export type Suit = (typeof ALL_SUITS)[number];
+export type Suit = (typeof SUITS)[number];
 export type CardNumber = (typeof CARD_NUMBERS)[number];
 export type CardId = string;
 export type PlayerId = string;
@@ -396,6 +395,32 @@ function createEmptyCountsBySuit(): PerspectiveCountsBySuit {
 		M: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 },
 		K: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 },
 	};
+}
+
+/** Copies of each card that can be seen, and how many are therefore still unaccounted for. */
+export function getKnownCardCounts(
+	knownCards: Array<Card | undefined>,
+	multicolorShortDeck: boolean,
+): {
+	knownUnavailableCounts: PerspectiveCountsBySuit;
+	knownRemainingCounts: PerspectiveCountsBySuit;
+} {
+	const knownUnavailableCounts = createEmptyCountsBySuit();
+	for (const card of knownCards) {
+		if (card) knownUnavailableCounts[card.suit][card.number] += 1;
+	}
+
+	const knownRemainingCounts = createEmptyCountsBySuit();
+	for (const suit of SUITS) {
+		for (const number of CARD_NUMBERS) {
+			knownRemainingCounts[suit][number] = Math.max(
+				0,
+				getCardCopies(suit, number, multicolorShortDeck) - knownUnavailableCounts[suit][number],
+			);
+		}
+	}
+
+	return { knownUnavailableCounts, knownRemainingCounts };
 }
 
 function addUnique<T>(target: T[], value: T): void {
@@ -831,43 +856,17 @@ export class HanabiGame {
 		}
 
 		const currentTurnPlayer = this.state.players[this.state.currentTurnPlayerIndex];
-		const knownUnavailableCounts = createEmptyCountsBySuit();
+		const knownCardIds = [
+			...this.state.discardPile,
+			...SUITS.flatMap(suit => this.state.fireworks[suit]),
+			...this.state.players.filter(player => player.id !== viewer.id).flatMap(p => p.cards),
+		];
+		const { knownUnavailableCounts, knownRemainingCounts } = getKnownCardCounts(
+			knownCardIds.map(cardId => this.getCardOrThrow(cardId)),
+			this.state.settings.multicolorShortDeck,
+		);
 
-		for (const cardId of this.state.discardPile) {
-			const card = this.getCardOrThrow(cardId);
-			knownUnavailableCounts[card.suit][card.number] += 1;
-		}
-
-		for (const suit of ALL_SUITS) {
-			for (const cardId of this.state.fireworks[suit]) {
-				const card = this.getCardOrThrow(cardId);
-				knownUnavailableCounts[card.suit][card.number] += 1;
-			}
-		}
-
-		for (const player of this.state.players) {
-			if (player.id === viewer.id) {
-				continue;
-			}
-
-			for (const cardId of player.cards) {
-				const card = this.getCardOrThrow(cardId);
-				knownUnavailableCounts[card.suit][card.number] += 1;
-			}
-		}
-
-		const knownRemainingCounts = createEmptyCountsBySuit();
-		for (const suit of ALL_SUITS) {
-			for (const number of CARD_NUMBERS) {
-				const totalCopies = this.getCopiesPerCard(suit, number);
-				knownRemainingCounts[suit][number] = Math.max(
-					0,
-					totalCopies - knownUnavailableCounts[suit][number],
-				);
-			}
-		}
-
-		const fireworksHeights = ALL_SUITS.reduce(
+		const fireworksHeights = SUITS.reduce(
 			(acc, suit) => {
 				acc[suit] = this.state.fireworks[suit].length;
 				return acc;
@@ -1094,10 +1093,6 @@ export class HanabiGame {
 		}
 
 		return deck;
-	}
-
-	private getCopiesPerCard(suit: Suit, number: CardNumber): number {
-		return getCardCopies(suit, number, this.state.settings.multicolorShortDeck);
 	}
 
 	private getCardOrThrow(cardId: CardId): Card {

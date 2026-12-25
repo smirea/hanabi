@@ -21,10 +21,8 @@ import {
 	type PerspectiveCard,
 	type PlayerId,
 	type Suit,
-	getFireworkCardNumbers,
-	isFireworkCardPlayed,
 } from '../../game';
-import { playerHistoryStats } from '../../../../shared/history';
+import { playerHistoryStats, userNameKey } from '../../../../shared/history';
 import { useDebugScreensController } from '../../debugScreens';
 import {
 	cloneLobbySettings,
@@ -47,7 +45,7 @@ import { CardView } from './components/CardView';
 import { DeckCount } from './components/DeckCount';
 import { LastActionTicker } from './components/LastActionTicker';
 import { LogCardChip } from './components/LogChips';
-import { PegPips, getPegPipStates } from './components/PegPips';
+import { Fireworks } from './components/Fireworks';
 import { RulesDrawer } from './components/RulesDrawer';
 import { SuitSymbol } from './components/SuitSymbol';
 import { EndgameOverlay } from './screens/EndgameOverlay';
@@ -357,6 +355,10 @@ function GameClient({
 		}
 	}, [isLocalDebugMode, onLeaveRoom, onlineRoom.wasKicked]);
 
+	const selfMember = connectionState.members.find(
+		member => member.id === connectionState.selfPlayerId,
+	);
+
 	useEffect(() => {
 		if (isLocalDebugMode || !connectionState.selfPlayerId) {
 			return;
@@ -366,9 +368,7 @@ function GameClient({
 			return;
 		}
 
-		const memberName =
-			connectionState.members.find(member => member.id === connectionState.selfPlayerId)?.name ??
-			null;
+		const memberName = selfMember?.name ?? null;
 		if (!memberName) {
 			return;
 		}
@@ -385,8 +385,8 @@ function GameClient({
 			return;
 		}
 
-		const normalizedMemberName = memberName.trim().replace(/\s+/g, ' ').toLowerCase();
-		const normalizedDesiredName = sanitizedLocalName.trim().replace(/\s+/g, ' ').toLowerCase();
+		const normalizedMemberName = userNameKey(memberName);
+		const normalizedDesiredName = userNameKey(sanitizedLocalName);
 		const disambiguated = normalizedMemberName.match(/^(.*) (\d+)$/);
 		if (!disambiguated) {
 			return;
@@ -421,9 +421,7 @@ function GameClient({
 		if (connectionState.phase !== 'lobby') {
 			return;
 		}
-		const current =
-			connectionState.members.find(member => member.id === connectionState.selfPlayerId)?.isTv ??
-			false;
+		const current = selfMember?.isTv ?? false;
 		if (current !== storedTvMode) {
 			toggleOnlineSpectator(storedTvMode);
 		}
@@ -525,9 +523,7 @@ function GameClient({
 			return null;
 		}
 
-		const isSpectator =
-			connectionState.members.find(member => member.id === connectionState.selfPlayerId)?.isTv ??
-			false;
+		const isSpectator = selfMember?.isTv ?? false;
 		return isSpectator ? null : connectionState.selfPlayerId;
 	}, [connectionState.members, connectionState.selfPlayerId, isLocalDebugMode, onlineGameState]);
 
@@ -535,16 +531,7 @@ function GameClient({
 		return onlineSelfPlayerId !== null;
 	}, [onlineSelfPlayerId]);
 
-	const isOnlineTvMember = useMemo(() => {
-		if (isLocalDebugMode || !connectionState.selfPlayerId) {
-			return false;
-		}
-
-		return (
-			connectionState.members.find(member => member.id === connectionState.selfPlayerId)?.isTv ??
-			false
-		);
-	}, [connectionState.members, connectionState.selfPlayerId, isLocalDebugMode]);
+	const isOnlineTvMember = !isLocalDebugMode && (selfMember?.isTv ?? false);
 
 	const isTvClient = !isLocalDebugMode && isOnlineTvMember;
 	const showTv =
@@ -696,14 +683,6 @@ function GameClient({
 	useEffect(() => {
 		clearActionDraft();
 	}, [clearActionDraft, connectionState.snapshotVersion, isLocalDebugMode, perspective?.turn]);
-
-	useEffect(() => {
-		if (isLocalDebugMode) {
-			return;
-		}
-
-		setIsMenuOpen(false);
-	}, [isLocalDebugMode]);
 
 	function handleActionPress(action: PendingCardAction): void {
 		setIsMenuOpen(false);
@@ -943,9 +922,7 @@ function GameClient({
 			return;
 		}
 
-		const current =
-			connectionState.members.find(member => member.id === connectionState.selfPlayerId)?.isTv ??
-			false;
+		const current = selfMember?.isTv ?? false;
 		const spectator = next ?? !current;
 		setStoredTvMode(spectator);
 		void onlineRoom.sendAction({
@@ -973,9 +950,7 @@ function GameClient({
 			return;
 		}
 
-		const isReady =
-			connectionState.members.find(member => member.id === connectionState.selfPlayerId)?.isReady ??
-			false;
+		const isReady = selfMember?.isReady ?? false;
 		void onlineRoom.sendAction({
 			type: 'set-ready',
 			actorId: connectionState.selfPlayerId,
@@ -988,9 +963,7 @@ function GameClient({
 			return;
 		}
 
-		const wantsRematch =
-			connectionState.members.find(member => member.id === connectionState.selfPlayerId)
-				?.wantsRematch ?? false;
+		const wantsRematch = selfMember?.wantsRematch ?? false;
 		void onlineRoom.sendAction({
 			type: 'set-rematch',
 			actorId: connectionState.selfPlayerId,
@@ -1390,63 +1363,15 @@ function GameClient({
 				</div>
 			</section>
 
-			<section
-				className='fireworks'
-				style={{ '--suit-count': String(perspective.activeSuits.length) } as CSSProperties}
-				data-testid='fireworks-grid'
-			>
-				{perspective.activeSuits.map(suit => {
-					const height = perspective.fireworksHeights[suit];
-					return (
-						<div
-							key={suit}
-							className='tower'
-							style={{ '--suit': suitColors[suit] } as CSSProperties}
-							data-suit={suit}
-							data-testid={`tower-${suit}`}
-						>
-							<div className='tower-stack'>
-								{getFireworkCardNumbers(suit).map(num => {
-									const isLit = isFireworkCardPlayed(suit, num, height);
-									const remaining = perspective.knownRemainingCounts[suit][num];
-									const knownUnavailable = perspective.knownUnavailableCounts[suit][num];
-									const cardKey = `${suit}-${num}`;
-									const totalCopies = remaining + knownUnavailable;
-									const discarded = discardCounts.get(cardKey) ?? 0;
-									const visibleInHands = visibleOtherHandCounts.get(cardKey) ?? 0;
-									const played = isLit ? 1 : 0;
-									const pipTotal = remaining + visibleInHands + discarded + played;
-									const blocked = !isLit && discarded >= totalCopies;
-									const pipStates = getPegPipStates(
-										isTibiMode ? 'tibi' : 'default',
-										remaining,
-										visibleInHands,
-										discarded,
-										played,
-										pipTotal,
-									);
-									const pipAriaLabel = isTibiMode
-										? `${remaining} in deck, ${visibleInHands} in visible hands, ${discarded} discarded, ${played} played`
-										: `${remaining + visibleInHands} available, ${discarded + played} unavailable`;
-
-									return (
-										<div
-											key={num}
-											className={`peg ${isLit ? 'lit' : ''} ${blocked ? 'blocked' : ''}`}
-											data-testid={`peg-${suit}-${num}`}
-										>
-											<span className='peg-num'>{blocked ? '✕' : num}</span>
-											<span className='peg-pips' aria-label={pipAriaLabel}>
-												<PegPips pipStates={pipStates} />
-											</span>
-										</div>
-									);
-								})}
-							</div>
-						</div>
-					);
-				})}
-			</section>
+			<Fireworks
+				suits={perspective.activeSuits}
+				heights={perspective.fireworksHeights}
+				remainingCounts={perspective.knownRemainingCounts}
+				unavailableCounts={perspective.knownUnavailableCounts}
+				discardCounts={discardCounts}
+				handCounts={visibleOtherHandCounts}
+				isTibiMode={isTibiMode}
+			/>
 
 			<section
 				className={`table-shell ${isCompactPlayersLayout ? 'compact' : ''}`}
@@ -1906,6 +1831,7 @@ function GameClient({
 					score={perspective.score}
 					perspective={perspective}
 					discardCounts={discardCounts}
+					visibleOtherHandCounts={visibleOtherHandCounts}
 					finalHands={finalHands}
 					handSize={activeGameState.settings.handSize}
 					players={activeGameState.players}
